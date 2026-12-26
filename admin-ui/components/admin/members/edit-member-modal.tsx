@@ -14,6 +14,7 @@ import {
   dateToIso,
   dateTimeToIso,
   memberToForm,
+  parseDecimalSafe,
   parseIntSafe,
 } from "@/components/admin/members/members.types";
 
@@ -87,8 +88,8 @@ export function EditMemberModal({
         membershipSource: form.membershipSource ?? "",
         address: form.address ?? "",
         city: form.city ?? "",
-        heightCm: parseIntSafe(form.heightCm),
-        weightKg: parseIntSafe(form.weightKg),
+        heightCm: parseDecimalSafe(form.heightCm),
+        weightKg: parseDecimalSafe(form.weightKg),
         profileImageUrl: form.profileImageUrl ?? "",
         notes: form.notes ?? "",
         isWaiverSigned: form.isWaiverSigned,

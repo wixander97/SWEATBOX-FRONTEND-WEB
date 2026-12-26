@@ -5,8 +5,9 @@ import {
   type PtPackage,
   type SelectOption,
   normalizeTime,
-  toIsoDateTime,
 } from "@/components/admin/pt/pt-types";
+import { toIsoClassDate } from "@/lib/api/classes";
+import { todayInJakarta } from "@/lib/format";
 import { formatCountInput, parseCountInput } from "@/lib/number-input";
 
 export type PtSessionFormValues = {
@@ -141,8 +142,10 @@ export function CreatePtSessionModal({
         setError("Private session requires exactly 1 member");
         return;
       }
-      if (form.trainingType === "Group" && form.memberIds.length < 1) {
-        setError("Group session requires at least 1 member");
+      // The backend answers all of these with one generic message, so the
+      // reason is given here.
+      if (form.trainingType === "Group" && form.memberIds.length < 2) {
+        setError("Group session requires at least 2 members");
         return;
       }
       if (!form.ptPackageId || !form.coachId || !form.branchId || !form.sessionDate) {
@@ -153,8 +156,22 @@ export function CreatePtSessionModal({
         setError("Start time and end time are required");
         return;
       }
+      if (form.startTime >= form.endTime) {
+        setError("End time must be after start time");
+        return;
+      }
+      if (form.sessionDate < todayInJakarta()) {
+        setError("Session date cannot be in the past");
+        return;
+      }
       if (!(form.maxParticipants >= 1)) {
         setError("Max participants must be at least 1");
+        return;
+      }
+      if (form.memberIds.length > form.maxParticipants) {
+        setError(
+          `${form.memberIds.length} members selected, but max participants is ${form.maxParticipants}`
+        );
         return;
       }
       if (!form.notes.trim()) {
@@ -164,7 +181,10 @@ export function CreatePtSessionModal({
       try {
         await onSubmit({
           ...form,
-          sessionDate: toIsoDateTime(form.sessionDate),
+          // A calendar day, not an instant: the times are sent separately. A
+          // local time converted to UTC put sessions before 07:00 WIB on the
+          // previous day, where the coach conflict check looks at the wrong date.
+          sessionDate: toIsoClassDate(form.sessionDate),
           startTime: normalizeTime(form.startTime),
           endTime: normalizeTime(form.endTime),
         });
@@ -288,7 +308,8 @@ export function CreatePtSessionModal({
                 Session Date <span className="text-danger">*</span>
               </label>
               <input
-                type="datetime-local"
+                type="date"
+                min={todayInJakarta()}
                 value={form.sessionDate}
                 onChange={(e) => setForm((f) => ({ ...f, sessionDate: e.target.value }))}
                 className="w-full bg-sidebar border border-border text-fg px-4 py-3 rounded-lg focus:outline-none focus:border-sweat"

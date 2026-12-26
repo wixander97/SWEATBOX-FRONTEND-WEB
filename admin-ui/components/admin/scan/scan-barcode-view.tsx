@@ -1,270 +1,137 @@
 "use client";
 
-import {
-  useCallback,
-  useEffect,
-  useRef,
-  useState,
-  type FormEvent,
-  type MouseEvent,
-} from "react";
-import { dispatchManualScan, type ManualMode } from "@/lib/scan/dispatch";
-import { parseScan } from "@/lib/scan/parse-scan";
+import { useCallback, useRef, useState, type FormEvent } from "react";
+import type { ManualMode } from "@/lib/scan/dispatch";
+import { scanRequestProblem, type ScanRequest } from "@/lib/scan/resolve-scan";
 import { BranchSelect } from "./branch-select";
-import { ScanResultPanel, type ScanResultState } from "./scan-result-panel";
+import { ScanResultPanel } from "./scan-result-panel";
+import { useHidScanner } from "./use-hid-scanner";
+import { useScanStation } from "./use-scan-station";
 
-const DUPLICATE_SCAN_WINDOW_MS = 2500;
-const SCAN_BUFFER_RESET_MS = 250;
-
-const IDLE: ScanResultState = {
-  type: "—",
-  status: "idle",
-  message: "",
-  raw: null,
-};
-
-type DisplayType = "—" | "Coach" | "Member" | "PT" | "Invalid";
+type DisplayType = "Coach" | "Member" | "PT" | "Invalid";
 
 function typeForMode(mode: ManualMode): DisplayType {
   return mode === "coach" ? "Coach" : mode === "pt" ? "PT" : "Member";
 }
 
+type ScanFields = {
+  scanValue: string;
+  classScheduleId: string;
+  ptSessionId: string;
+};
+
+const EMPTY_FIELDS: ScanFields = { scanValue: "", classScheduleId: "", ptSessionId: "" };
+
 export function ScanBarcodeView() {
   const [mode, setMode] = useState<ManualMode>("member");
-  const [scanValue, setScanValue] = useState("");
-  const [classScheduleId, setClassScheduleId] = useState("");
-  const [ptSessionId, setPtSessionId] = useState("");
+  const [fields, setFields] = useState<ScanFields>(EMPTY_FIELDS);
   const [branchId, setBranchId] = useState("");
-  const [scanBuffer, setScanBuffer] = useState("");
-  const [displayType, setDisplayType] = useState<DisplayType>("—");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<ScanResultState>(IDLE);
+  const { scanValue, classScheduleId, ptSessionId } = fields;
 
-  // Hidden capture input — the only focus target for the HID scanner. It is
-  // visually hidden (sr-only) so the user never sees it as an editable field;
-  // it merely absorbs keystrokes from the barcode scanner and triggers parsing
-  // on Enter.
-  const inputRef = useRef<HTMLInputElement | null>(null);
-  const lastScanRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
-  const bufferResetRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-
-  // Focus the hidden capture input on mount so the scanner is live immediately.
-  useEffect(() => {
-    inputRef.current?.focus();
+  // Show what each scan sent, so the form always matches the result beside it.
+  const showRequest = useCallback((request: ScanRequest) => {
+    setMode(request.mode);
+    setFields((f) => ({
+      scanValue: request.fields.scanValue,
+      classScheduleId: request.fields.classScheduleId ?? f.classScheduleId,
+      ptSessionId: request.fields.ptSessionId ?? f.ptSessionId,
+    }));
+    if (request.fields.branchId) setBranchId(request.fields.branchId);
   }, []);
 
-  // Re-focus the capture input after the BranchSelect's value changes
-  // (select auto-closes after change).
-  const handleBranchChange = useCallback((next: string) => {
-    setBranchId(next);
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }, []);
+  const {
+    result,
+    busy,
+    pending,
+    scan,
+    send,
+    fail,
+    reset,
+    setStationBranch,
+    setStationClass,
+  } = useScanStation(showRequest);
 
-  // Buttons use mousedown-preventDefault so they fire their click handlers
-  // without stealing focus from the capture input (kiosk pattern).
-  const keepFocus = useCallback((e: MouseEvent<HTMLButtonElement>) => {
-    e.preventDefault();
-  }, []);
-
-  // After manual typing in an editable field, re-focus the HID capture
-  // input so the next scan is captured.
-  const refocusCapture = useCallback(() => {
-    window.setTimeout(() => inputRef.current?.focus(), 0);
-  }, []);
-
-  const autofillFromIntent = useCallback((raw: string) => {
-    const intent = parseScan(raw);
-    if (intent.type === "invalid") {
-      setDisplayType("Invalid");
-      setResult({
-        type: "Invalid",
-        status: "failed",
-        message: intent.reason,
-        raw,
-      });
-      return;
-    }
-
-    // Auto-detect mode from the scanned QR intent so the operator doesn't
-    // have to pre-select Coach / Member / PT — the QR carries its own type.
-    const nextMode: ManualMode =
-      intent.type === "coach"
-        ? "coach"
-        : intent.type === "pt"
-          ? "pt"
-          : "member";
-    setMode(nextMode);
-
-    const intentType: DisplayType =
-      intent.type === "coach" ? "Coach" : intent.type === "pt" ? "PT" : "Member";
-    setDisplayType(intentType);
-    setResult({
-      type: intentType,
-      status: "idle",
-      message: "Ready to send.",
-      raw,
-    });
-
-    // A fresh scan overwrites the form fields so re-scanning always reflects
-    // the latest QR (manual edits are reserved for the manual-input path).
-    if (intent.type === "coach") {
-      setScanValue(intent.coachId);
-      setClassScheduleId(intent.classScheduleId);
-      return;
-    }
-
-    if (intent.type === "pt") {
-      setPtSessionId(intent.ptSessionId);
-      setScanValue(intent.memberId);
-      return;
-    }
-
-    // member intent
-    setScanValue(intent.memberCode);
-    if (intent.classScheduleId) setClassScheduleId(intent.classScheduleId);
-    if (intent.branchId) setBranchId(intent.branchId);
-  }, []);
-
-  const handleScanKeyDown = useCallback(
-    (e: React.KeyboardEvent<HTMLInputElement>) => {
-      if (e.key !== "Enter") return;
-      e.preventDefault();
-      const raw = scanBuffer.trim();
-      setScanBuffer("");
-      if (bufferResetRef.current) {
-        clearTimeout(bufferResetRef.current);
-        bufferResetRef.current = null;
-      }
-      if (!raw) {
-        setDisplayType("Invalid");
-        setResult({
-          type: "Invalid",
-          status: "failed",
-          message: "Empty scan.",
-          raw: "",
-        });
-        return;
-      }
-
-      // Duplicate guard.
-      const now = Date.now();
-      if (
-        raw === lastScanRef.current.value &&
-        now - lastScanRef.current.at < DUPLICATE_SCAN_WINDOW_MS
-      ) {
-        return;
-      }
-      lastScanRef.current = { value: raw, at: now };
-
-      autofillFromIntent(raw);
+  // With a field focused, the scanner types into it as well. The values from
+  // just before the burst are put back once it turns out to be a scan.
+  const beforeScan = useRef({ fields: EMPTY_FIELDS, classTyped: false });
+  // Whether staff changed the class by hand. Only that, or an accepted coach
+  // scan, moves the desk to another class — not a value a scan merely showed.
+  const classTyped = useRef(false);
+  const armed = useHidScanner({
+    onStart: () => {
+      beforeScan.current = { fields, classTyped: classTyped.current };
     },
-    [scanBuffer, autofillFromIntent],
+    onScan: (raw) => {
+      const before = beforeScan.current;
+      setFields(before.fields);
+      if (before.classTyped) setStationClass(before.fields.classScheduleId);
+      classTyped.current = false;
+      scan(raw);
+    },
+    onIncomplete: () =>
+      fail("The scan ended without Enter. Set the scanner to send Enter after each code, then scan again."),
+  });
+
+  const handleBranchChange = useCallback(
+    (next: string) => {
+      setBranchId(next);
+      setStationBranch(next);
+    },
+    [setStationBranch]
   );
 
-  // Accumulate scanner keystrokes into the hidden buffer; if typing pauses
-  // (human input is slow), reset the buffer so stale fragments don't leak
-  // into the next scan. A HID scanner fires characters in a rapid burst that
-  // comfortably stays under SCAN_BUFFER_RESET_MS.
-  const handleScanChange = useCallback(
-    (e: React.ChangeEvent<HTMLInputElement>) => {
-      setScanBuffer(e.target.value);
-      if (bufferResetRef.current) clearTimeout(bufferResetRef.current);
-      bufferResetRef.current = setTimeout(() => {
-        setScanBuffer("");
-        bufferResetRef.current = null;
-      }, SCAN_BUFFER_RESET_MS);
-    },
-    [],
-  );
+  const request: ScanRequest = {
+    mode,
+    fields: { scanValue, classScheduleId, branchId, ptSessionId },
+  };
 
-  async function handleSubmit(e: FormEvent<HTMLFormElement>) {
+  function handleSubmit(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (loading) return;
-    if (!scanValue.trim()) return;
-    if (mode === "pt") {
-      if (!ptSessionId.trim()) return;
-    } else {
-      if (!classScheduleId.trim()) return;
-      if (mode === "member" && !branchId) return;
-    }
-
-    setLoading(true);
-    setResult({
-      type: mode === "coach" ? "Coach" : mode === "pt" ? "PT" : "Member",
-      status: "loading",
-      message: "Sending to SWEATBOX…",
-      raw: null,
-    });
-
-    try {
-      const outcome = await dispatchManualScan(mode, {
-        scanValue,
-        classScheduleId: mode === "pt" ? undefined : classScheduleId,
-        branchId: mode === "member" ? branchId : undefined,
-        ptSessionId: mode === "pt" ? ptSessionId : undefined,
-      });
-      setResult({
-        type:
-          mode === "coach"
-            ? "Coach session"
-            : mode === "pt"
-              ? "PT session check-in"
-              : "Member check-in",
-        status: outcome.ok ? "success" : "failed",
-        message: outcome.message,
-        raw: outcome.raw,
-      });
-    } finally {
-      setLoading(false);
-      // Re-focus the capture input so the next scan is ready.
-      window.setTimeout(() => inputRef.current?.focus(), 0);
-    }
+    if (busy) return;
+    const problem = scanRequestProblem(request);
+    if (problem) fail(problem);
+    else send(request);
   }
 
   function handleClear() {
-    setScanValue("");
-    setClassScheduleId("");
-    setPtSessionId("");
-    setScanBuffer("");
-    setDisplayType("—");
-    setResult(IDLE);
-    lastScanRef.current = { value: "", at: 0 };
-    window.setTimeout(() => inputRef.current?.focus(), 0);
+    setFields(EMPTY_FIELDS);
+    classTyped.current = false;
+    reset();
   }
 
-  // Display Type reflects the toggle, not the parsed intent (toggle is
-  // authoritative for the dispatch). Only flips to "Invalid" when the scan
-  // is invalid.
   const displayTypeShown: DisplayType =
-    displayType === "Invalid" ? "Invalid" : typeForMode(mode);
+    result.type === "Invalid" ? "Invalid" : typeForMode(mode);
 
   const sendDisabled =
-    loading ||
+    busy ||
     !scanValue.trim() ||
     (mode === "pt"
       ? !ptSessionId.trim()
       : !classScheduleId.trim() || (mode === "member" && !branchId));
 
   // Banner copy reflects current scan/dispatch state.
-  const bannerDot =
-    result.status === "loading"
+  const bannerDot = !armed
+    ? "bg-red-500"
+    : result.status === "loading"
       ? "bg-sweat animate-pulse"
       : result.status === "failed"
         ? "bg-red-500"
-        : result.status === "success"
-          ? "bg-green-500"
-          : "bg-green-500";
-  const bannerTitle =
-    result.status === "loading"
-      ? "Processing scan…"
+        : "bg-green-500";
+  const bannerTitle = !armed
+    ? "Scanner not listening"
+    : result.status === "loading"
+      ? pending > 1
+        ? `Processing scan… (${pending - 1} waiting)`
+        : "Processing scan…"
       : result.status === "failed"
         ? "Scan failed"
         : result.status === "success"
-          ? "Scan sent"
+          ? "Check-in accepted"
           : "Ready to receive a scan";
-  const bannerHint =
-    result.status === "idle" || result.status === "success"
-      ? "Point the QR scanner at the code — the fields below fill in automatically. Or enter them manually, then click Send scan."
+  const bannerHint = !armed
+    ? "Click anywhere on this page so scans arrive here."
+    : result.status === "idle"
+      ? "Point the QR scanner at the code — it is sent automatically. Or fill in the fields, then click Send scan."
       : result.message;
 
   return (
@@ -272,9 +139,9 @@ export function ScanBarcodeView() {
       <div>
         <h1 className="text-2xl font-bold font-display uppercase">Barcode Scanner</h1>
         <p className="text-sm text-muted mt-1">
-          Point the QR scanner at a member / coach / PT session code. The scan is
-          detected automatically and fills the fields below. For manual input, type
-          directly into the fields and click &quot;Send scan&quot;.
+          Point the QR scanner at a member / coach / PT session code. Each scan is
+          sent as soon as it is read. For manual input, type directly into the
+          fields and click &quot;Send scan&quot;.
         </p>
       </div>
 
@@ -283,34 +150,16 @@ export function ScanBarcodeView() {
           <form onSubmit={handleSubmit} className="space-y-4">
             {/* Scanner status banner — not an editable field. Explains to the
                 operator that the page is listening for a HID scan. */}
-            <div data-help-target="scan-status" className="flex items-center gap-3 rounded-lg border border-dashed border-border bg-sidebar px-4 py-3">
+            <div data-help-target="scan-status" role="status" className="flex items-center gap-3 rounded-lg border border-dashed border-border bg-sidebar px-4 py-3">
               <span
                 className={`inline-block h-2.5 w-2.5 rounded-full ${bannerDot}`}
                 aria-hidden
               />
               <div className="min-w-0">
                 <p className="text-sm font-bold text-fg">{bannerTitle}</p>
-                <p className="text-xs text-muted truncate">{bannerHint}</p>
+                <p className="text-xs text-muted">{bannerHint}</p>
               </div>
             </div>
-
-            {/* Hidden HID scan-capture input — the sole focus target for the
-                barcode scanner. Visually hidden so it never appears as an
-                editable field to the user. */}
-            <input
-              ref={inputRef}
-              value={scanBuffer}
-              onChange={handleScanChange}
-              onKeyDown={handleScanKeyDown}
-              autoFocus
-              autoComplete="off"
-              name="scan-buffer"
-              inputMode="text"
-              enterKeyHint="send"
-              aria-label="Barcode scanner input"
-              tabIndex={-1}
-              className="sr-only"
-            />
 
             {/* Coach / Member / PT toggle — reflects the auto-detected mode and
                 is still manually switchable. Authoritative for the dispatch. */}
@@ -319,7 +168,6 @@ export function ScanBarcodeView() {
               <div className="mt-1 inline-flex rounded-lg border border-border overflow-hidden">
                 <button
                   type="button"
-                  onMouseDown={keepFocus}
                   onClick={() => setMode("coach")}
                   className={`px-4 py-2 text-sm font-bold transition ${mode === "coach"
                     ? "bg-sweat text-black"
@@ -330,7 +178,6 @@ export function ScanBarcodeView() {
                 </button>
                 <button
                   type="button"
-                  onMouseDown={keepFocus}
                   onClick={() => setMode("member")}
                   className={`px-4 py-2 text-sm font-bold transition ${mode === "member"
                     ? "bg-sweat text-black"
@@ -341,7 +188,6 @@ export function ScanBarcodeView() {
                 </button>
                 <button
                   type="button"
-                  onMouseDown={keepFocus}
                   onClick={() => setMode("pt")}
                   className={`px-4 py-2 text-sm font-bold transition ${mode === "pt"
                     ? "bg-sweat text-black"
@@ -370,8 +216,7 @@ export function ScanBarcodeView() {
               </span>
               <input
                 value={scanValue}
-                onChange={(e) => setScanValue(e.target.value)}
-                onBlur={refocusCapture}
+                onChange={(e) => setFields((f) => ({ ...f, scanValue: e.target.value }))}
                 autoComplete="off"
                 aria-label="Scan value"
                 className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg font-mono text-sm focus:outline-none focus:border-sweat"
@@ -386,8 +231,10 @@ export function ScanBarcodeView() {
                 </span>
                 <input
                   value={classScheduleId}
-                  onChange={(e) => setClassScheduleId(e.target.value)}
-                  onBlur={refocusCapture}
+                  onChange={(e) => {
+                    setFields((f) => ({ ...f, classScheduleId: e.target.value }));
+                    classTyped.current = true;
+                  }}
                   autoComplete="off"
                   aria-label="Class schedule ID"
                   className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg font-mono text-sm focus:outline-none focus:border-sweat"
@@ -403,8 +250,7 @@ export function ScanBarcodeView() {
                 </span>
                 <input
                   value={ptSessionId}
-                  onChange={(e) => setPtSessionId(e.target.value)}
-                  onBlur={refocusCapture}
+                  onChange={(e) => setFields((f) => ({ ...f, ptSessionId: e.target.value }))}
                   autoComplete="off"
                   aria-label="PT session ID"
                   className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg font-mono text-sm focus:outline-none focus:border-sweat"
@@ -412,30 +258,25 @@ export function ScanBarcodeView() {
               </div>
             )}
 
-            {/* Branch — Member mode only. */}
-            {mode === "member" && (
-              <div>
-                <span className="text-muted text-xs uppercase font-bold">
-                  Branch
-                </span>
-                <div className="mt-1">
-                  <BranchSelect value={branchId} onChange={handleBranchChange} />
-                </div>
+            {/* Branch — used by Member mode only, but kept mounted so changing
+                mode does not reload it and reset the choice. */}
+            <div className={mode === "member" ? undefined : "hidden"}>
+              <span className="text-muted text-xs uppercase font-bold">Branch</span>
+              <div className="mt-1">
+                <BranchSelect value={branchId} onChange={handleBranchChange} />
               </div>
-            )}
+            </div>
 
             <div className="flex gap-2">
               <button
                 type="submit"
-                onMouseDown={keepFocus}
                 disabled={sendDisabled}
                 className="flex-1 bg-sweat text-black py-2 rounded-lg text-sm font-bold hover:bg-yellow-400 transition disabled:opacity-50"
               >
-                {loading ? "Sending…" : "Send scan"}
+                {busy ? "Sending…" : "Send scan"}
               </button>
               <button
                 type="button"
-                onMouseDown={keepFocus}
                 onClick={handleClear}
                 className="px-4 py-2 rounded-lg text-sm border border-border text-fg-soft hover:text-fg"
               >

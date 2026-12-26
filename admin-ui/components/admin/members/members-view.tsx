@@ -62,6 +62,9 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
   const [showDropdown, setShowDropdown] = useState(false);
   const searchWrapperRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  /** The search already applied to the table, which needs no suggestions. */
+  const appliedQueryRef = useRef("");
+  const loadIdRef = useRef(0);
 
   const [memberModal, setMemberModal] = useState<
     { mode: "edit"; member: ApiMember } | null
@@ -107,6 +110,9 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
 
   const loadMembers = useCallback(
     async (q: string, tab: MemberTab, targetPage: number) => {
+      // Only the newest request may fill the table: a slow answer for the
+      // previous tab or search must not replace it.
+      const loadId = ++loadIdRef.current;
       setLoading(true);
       setError("");
       const trimmed = q.trim();
@@ -127,13 +133,24 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
             : `${API_BASE_URL}/api/v1/members/${tab}`;
         params.set("search", q);
       }
-      const res = await authFetch(`${endpoint}?${params.toString()}`, {
-        cache: "no-store",
-      });
-      if (redirectToLoginIfUnauthorized(res.status)) return;
-      const payload = (await res.json().catch(() => [])) as
-        | ApiMember[]
-        | PagedResponse<ApiMember>;
+      let res: Response;
+      let payload: ApiMember[] | PagedResponse<ApiMember>;
+      try {
+        res = await authFetch(`${endpoint}?${params.toString()}`, {
+          cache: "no-store",
+        });
+        if (redirectToLoginIfUnauthorized(res.status)) return;
+        payload = await res.json().catch(() => []);
+      } catch {
+        if (loadId !== loadIdRef.current) return;
+        setError("Could not reach the server. Check your connection and try again.");
+        setMembers([]);
+        setTotalItems(0);
+        setTotalPages(1);
+        setLoading(false);
+        return;
+      }
+      if (loadId !== loadIdRef.current) return;
 
       if (!res.ok) {
         const msg =
@@ -182,7 +199,10 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
       setShowDropdown(false);
       return;
     }
+    // Picking a suggestion or pressing Enter ran this search already.
+    if (magicQuery === appliedQueryRef.current) return;
 
+    let cancelled = false;
     debounceRef.current = setTimeout(async () => {
       setMagicLoading(true);
       try {
@@ -190,19 +210,23 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
           `${API_BASE_URL}/api/v1/members/search?keyword=${encodeURIComponent(magicQuery)}`,
           { cache: "no-store" }
         );
-        if (redirectToLoginIfUnauthorized(res.status)) return;
+        if (cancelled || redirectToLoginIfUnauthorized(res.status)) return;
         if (res.ok) {
           const data = (await res.json()) as ApiMember[] | { items?: ApiMember[]; data?: ApiMember[] };
           const list = Array.isArray(data) ? data : (data.items ?? data.data ?? []);
+          if (cancelled || appliedQueryRef.current === magicQuery) return;
           setMagicResults(list.slice(0, 8));
           setShowDropdown(true);
         }
+      } catch {
+        // Suggestions only; pressing Enter still searches and reports errors.
       } finally {
         setMagicLoading(false);
       }
     }, 300);
 
     return () => {
+      cancelled = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [magicQuery]);
@@ -218,11 +242,18 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
     return () => document.removeEventListener("mousedown", handleOutside);
   }, []);
 
-  function selectMagicResult(member: ApiMember) {
-    setKeyword(member.fullName ?? member.memberCode ?? "");
-    setMagicQuery(member.fullName ?? member.memberCode ?? "");
+  /** Search covers every member, so it always shows under "All". */
+  function applySearch(query: string) {
+    appliedQueryRef.current = query;
+    setMagicQuery(query);
+    setKeyword(query);
     setShowDropdown(false);
+    setMemberFilterTab("all");
     setPage(1);
+  }
+
+  function selectMagicResult(member: ApiMember) {
+    applySearch(member.fullName || member.memberCode || "");
   }
 
   const displayMembers = useMemo(() => {
@@ -326,8 +357,9 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
               key={tab.id}
               type="button"
               onClick={() => {
+                // A search ignores the tab, so opening one ends the search.
+                applySearch("");
                 setMemberFilterTab(tab.id);
-                setPage(1);
               }}
               className={`text-sm font-bold pb-2 whitespace-nowrap transition border-b-2 ${memberFilterTab === tab.id
                 ? "border-sweat text-accent-ink"
@@ -349,6 +381,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
                 placeholder="Magic search member..."
                 value={magicQuery}
                 onChange={(e) => {
+                  appliedQueryRef.current = "";
                   setMagicQuery(e.target.value);
                   if (!e.target.value) {
                     setKeyword("");
@@ -360,9 +393,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
                 }}
                 onKeyDown={(e) => {
                   if (e.key === "Enter") {
-                    setKeyword(magicQuery);
-                    setShowDropdown(false);
-                    setPage(1);
+                    applySearch(magicQuery);
                   }
                   if (e.key === "Escape") {
                     setShowDropdown(false);
@@ -523,10 +554,10 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
                   <td className="px-6 py-4">{formatClassCredits(m)}</td>
                   <td className="px-6 py-4">{m.remainingDropInVisits ?? "-"}</td>
                   <td className="px-6 py-4 font-bold text-accent-ink">
-                    {m.membershipStatus ?? 0}
+                    {m.membershipStatus || "-"}
                   </td>
                   <td className="px-6 py-4 font-bold text-accent-ink">
-                    {m.paymentStatus ?? 0}
+                    {m.paymentStatus || "-"}
                   </td>
 
 

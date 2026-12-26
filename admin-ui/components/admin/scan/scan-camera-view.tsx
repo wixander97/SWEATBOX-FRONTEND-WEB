@@ -5,30 +5,21 @@ import {
   Html5Qrcode,
   Html5QrcodeSupportedFormats,
 } from "html5-qrcode";
-import { parseScan } from "@/lib/scan/parse-scan";
-import { dispatchScan } from "@/lib/scan/dispatch";
-import { ScanResultPanel, type ScanResultState } from "./scan-result-panel";
+import { BranchSelect } from "./branch-select";
+import { ScanResultPanel } from "./scan-result-panel";
+import { useScanStation } from "./use-scan-station";
 
 const CAMERA_ELEMENT_ID = "scan-camera-region";
-const DUPLICATE_SCAN_WINDOW_MS = 2500;
-
-const IDLE: ScanResultState = {
-  type: "—",
-  status: "idle",
-  message: "",
-  raw: null,
-};
 
 type CamState = "stopped" | "starting" | "running" | "error";
 
 export function ScanCameraView() {
   const [camState, setCamState] = useState<CamState>("stopped");
   const [camError, setCamError] = useState("");
-  const [loading, setLoading] = useState(false);
-  const [result, setResult] = useState<ScanResultState>(IDLE);
+  const [branchId, setBranchId] = useState("");
+  const { result, activeClassId, scan, setStationBranch } = useScanStation();
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
-  const lastScanRef = useRef<{ value: string; at: number }>({ value: "", at: 0 });
 
   const isSecureContext =
     typeof window !== "undefined" && window.isSecureContext;
@@ -36,6 +27,14 @@ export function ScanCameraView() {
     typeof navigator !== "undefined" &&
     !!navigator.mediaDevices &&
     typeof navigator.mediaDevices.getUserMedia === "function";
+
+  const handleBranchChange = useCallback(
+    (next: string) => {
+      setBranchId(next);
+      setStationBranch(next);
+    },
+    [setStationBranch]
+  );
 
   const stopCamera = useCallback(async () => {
     const scanner = scannerRef.current;
@@ -88,13 +87,16 @@ export function ScanCameraView() {
       await scanner.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: 250 },
-        (decodedText) => {
-          void handleDecode(decodedText);
-        },
+        scan,
         () => {
           // Per-frame decode failures are expected when no QR is in view.
         },
       );
+      // Left the page or pressed stop while the camera was still opening.
+      if (scannerRef.current !== scanner) {
+        await scanner.stop().catch(() => undefined);
+        return;
+      }
       setCamState("running");
     } catch (err) {
       const name = (err as { name?: string })?.name;
@@ -106,63 +108,7 @@ export function ScanCameraView() {
       );
       scannerRef.current = null;
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isSecureContext, hasMediaDevices]);
-
-  const handleDecode = useCallback(
-    async (decodedText: string) => {
-      // Duplicate-scan guard: ignore the same QR held in view.
-      const now = Date.now();
-      if (
-        decodedText === lastScanRef.current.value &&
-        now - lastScanRef.current.at < DUPLICATE_SCAN_WINDOW_MS
-      ) {
-        return;
-      }
-      lastScanRef.current = { value: decodedText, at: now };
-
-      const intent = parseScan(decodedText);
-      setResult({
-        type:
-          intent.type === "coach"
-            ? "Coach"
-            : intent.type === "pt"
-              ? "PT"
-              : intent.type === "member"
-                ? "Member"
-                : "Invalid",
-        status: "loading",
-        message:
-          intent.type === "invalid"
-            ? intent.reason
-            : "Sending to SWEATBOX…",
-        raw: decodedText,
-      });
-
-      if (intent.type === "invalid") {
-        return;
-      }
-
-      setLoading(true);
-      try {
-        const outcome = await dispatchScan(intent, "");
-        setResult({
-          type:
-            intent.type === "coach"
-              ? "Coach session"
-              : intent.type === "pt"
-                ? "PT session check-in"
-                : "Member check-in",
-          status: outcome.ok ? "success" : "failed",
-          message: outcome.message,
-          raw: outcome.raw,
-        });
-      } finally {
-        setLoading(false);
-      }
-    },
-    [],
-  );
+  }, [isSecureContext, hasMediaDevices, scan]);
 
   return (
     <div className="space-y-4">
@@ -190,6 +136,18 @@ export function ScanCameraView() {
                     : "Camera is off. Tap “Start camera”."}
               </div>
             )}
+          </div>
+
+          <div>
+            <span className="text-muted text-xs uppercase font-bold">Branch</span>
+            <div className="mt-1">
+              <BranchSelect value={branchId} onChange={handleBranchChange} />
+            </div>
+            <p className="mt-1 text-xs text-muted">
+              {activeClassId
+                ? `Checking members in to class ${activeClassId}.`
+                : "Scan the coach QR first, unless the member QR names its class."}
+            </p>
           </div>
 
           <div className="flex flex-wrap gap-2">

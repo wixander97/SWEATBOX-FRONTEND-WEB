@@ -56,12 +56,12 @@ export function parseScan(raw: string): ScanIntent {
   // 1. Explicit prefix format.
   const upper = value.toUpperCase();
   if (upper.startsWith("COACH|")) {
-    const parts = value.split("|");
+    const parts = value.split("|").map((part) => part.trim());
     if (parts.length >= 3 && parts[1] && parts[2]) {
       return {
         type: "coach",
-        coachId: parts[1].trim(),
-        classScheduleId: parts[2].trim(),
+        coachId: parts[1],
+        classScheduleId: parts[2],
       };
     }
     return {
@@ -76,12 +76,12 @@ export function parseScan(raw: string): ScanIntent {
       : { type: "invalid", reason: "Member QR is malformed (expected MEMBER|code)." };
   }
   if (upper.startsWith("PT|")) {
-    const parts = value.split("|");
+    const parts = value.split("|").map((part) => part.trim());
     if (parts.length >= 3 && parts[1] && parts[2]) {
       return {
         type: "pt",
-        ptSessionId: parts[1].trim(),
-        memberId: parts[2].trim(),
+        ptSessionId: parts[1],
+        memberId: parts[2],
       };
     }
     return {
@@ -101,8 +101,8 @@ export function parseScan(raw: string): ScanIntent {
     if (obj && obj.coachId && obj.classScheduleId) {
       return {
         type: "coach",
-        coachId: String(obj.coachId),
-        classScheduleId: String(obj.classScheduleId),
+        coachId: String(obj.coachId).trim(),
+        classScheduleId: String(obj.classScheduleId).trim(),
       };
     }
     if (obj && obj.ptSessionId && obj.memberId) {
@@ -117,7 +117,7 @@ export function parseScan(raw: string): ScanIntent {
       const classScheduleId = obj.classScheduleId ? String(obj.classScheduleId).trim() : undefined;
       return {
         type: "member",
-        memberCode: String(obj.memberCode),
+        memberCode: String(obj.memberCode).trim(),
         branchId: branchId || undefined,
         classScheduleId: classScheduleId || undefined,
       };

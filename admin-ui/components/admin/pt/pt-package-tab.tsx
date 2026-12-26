@@ -295,6 +295,10 @@ export function PtPackageTab() {
       cache: "no-store",
     });
     if (redirectToLoginIfUnauthorized(res.status)) return;
+    if (!res.ok) {
+      setError("Failed to export PT packages");
+      return;
+    }
     const payload = (await res.json().catch(() => [])) as
       | PtPackage[]
       | PagedResponse<PtPackage>;
@@ -519,6 +523,7 @@ export function PtPackageTab() {
 
       {editTarget && (
         <PtPackageFormModal
+          key={editTarget.id}
           title="Edit PT Package"
           submitLabel="Save"
           isEdit

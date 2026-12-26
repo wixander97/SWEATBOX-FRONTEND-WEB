@@ -22,6 +22,7 @@ type Props = {
 export function BranchSelect({ value, onChange, disabled }: Props) {
   const [branches, setBranches] = useState<ScanBranch[]>([]);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
 
   useEffect(() => {
     let mounted = true;
@@ -31,6 +32,7 @@ export function BranchSelect({ value, onChange, disabled }: Props) {
           cache: "no-store",
         });
         if (redirectToLoginIfUnauthorized(res.status)) return;
+        if (!res.ok) throw new Error(`Branches request failed (${res.status}).`);
         const payload = (await res.json().catch(() => [])) as
           | ScanBranch[]
           | { data?: ScanBranch[]; items?: ScanBranch[] };
@@ -53,7 +55,7 @@ export function BranchSelect({ value, onChange, disabled }: Props) {
           onChange(chosen);
         }
       } catch {
-        // silently fail
+        if (mounted) setFailed(true);
       } finally {
         if (mounted) setLoading(false);
       }
@@ -82,7 +84,11 @@ export function BranchSelect({ value, onChange, disabled }: Props) {
       aria-label="Active branch"
     >
       {loading && <option value="">Loading branches…</option>}
-      {!loading && branches.length === 0 && <option value="">No active branches</option>}
+      {!loading && branches.length === 0 && (
+        <option value="">
+          {failed ? "Could not load branches — refresh the page" : "No active branches"}
+        </option>
+      )}
       {branches.map((b) => (
         <option key={b.id} value={b.id}>
           {b.branchName || b.id}

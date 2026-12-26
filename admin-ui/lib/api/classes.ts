@@ -385,14 +385,20 @@ export function isBookable(c: ApiClass): boolean {
  * is no second activation path and no backend change behind it: whatever the
  * coach scan does — attendance row, payroll, session state — happens here too.
  */
-export function activateClassSession(
+export async function activateClassSession(
   body: { coachId: string; classScheduleId: string },
   options?: RequestOptions
 ): Promise<{ message?: string }> {
-  return apiPost<{ message?: string }>("/api/v1/attendance/coach-scan", body, {
-    errorMessage: "Failed to activate class session",
-    ...options,
-  });
+  const result = await apiPost<{ success?: boolean; message?: string }>(
+    "/api/v1/attendance/coach-scan",
+    body,
+    { errorMessage: "Failed to activate class session", ...options }
+  );
+  // The endpoint refuses with 200 and `success: false`.
+  if (result?.success === false) {
+    throw new ApiError(result.message || "Failed to activate class session", 200, result);
+  }
+  return result;
 }
 
 /** Why a schedule cannot be activated, or `null` when it can. */

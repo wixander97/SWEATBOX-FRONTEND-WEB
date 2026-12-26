@@ -8,9 +8,9 @@ import { redirectToLoginIfUnauthorized } from "@/lib/auth/client-guard";
 import {
   type PtSession,
   type PtSessionParticipant,
-  formatDateTime,
   formatTime,
 } from "@/components/admin/pt/pt-types";
+import { jakartaDate } from "@/lib/jakarta-time";
 import {
   ParticipantList,
   type ParticipantsStatus,
@@ -162,7 +162,7 @@ export function PtSessionDetailModal({
               {/* Schedule */}
               <SectionHeader icon="fas fa-calendar-alt" label="Schedule" />
               <div className="bg-sidebar rounded-lg border border-border px-3 py-1">
-                <Row label="Session Date" value={formatDateTime(s.sessionDate)} />
+                <Row label="Session Date" value={jakartaDate(s.sessionDate)} />
                 <Row label="Start Time" value={formatTime(s.startTime)} />
                 <Row label="End Time" value={formatTime(s.endTime)} />
                 <Row

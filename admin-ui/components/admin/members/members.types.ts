@@ -1,3 +1,5 @@
+import { todayInJakarta } from "@/lib/format";
+
 /** A membership held at another club, alongside the Home Club one. */
 export type BranchMembership = {
   id: string;
@@ -316,6 +318,12 @@ export function parseIntSafe(val: string): number {
   return Number.isNaN(n) ? 0 : n;
 }
 
+/** Height and weight are decimals in the API. */
+export function parseDecimalSafe(val: string): number {
+  const n = Number.parseFloat(val);
+  return Number.isNaN(n) ? 0 : n;
+}
+
 /** Convert a datetime-local value (`YYYY-MM-DDTHH:mm`) into an ISO string, or `null` when empty/invalid. */
 export function dateTimeToIso(value: string): string | null {
   if (!value) return null;
@@ -325,7 +333,8 @@ export function dateTimeToIso(value: string): string | null {
 }
 
 export function calculateExpiryDate(validityDays: number): string {
-  const date = new Date();
-  date.setDate(date.getDate() + validityDays);
+  // From the Jakarta day: the UTC date is still yesterday until 07:00 WIB.
+  const date = new Date(`${todayInJakarta()}T00:00:00.000Z`);
+  date.setUTCDate(date.getUTCDate() + validityDays);
   return date.toISOString().slice(0, 10);
 }

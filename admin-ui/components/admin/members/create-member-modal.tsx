@@ -208,6 +208,7 @@ export function CreateMemberModal({
                   <input
                     type="number"
                     min={0}
+                    step="any"
                     value={form.heightCm}
                     onChange={(e) => setForm((f) => ({ ...f, heightCm: e.target.value }))}
                     className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-sweat"
@@ -219,6 +220,7 @@ export function CreateMemberModal({
                   <input
                     type="number"
                     min={0}
+                    step="any"
                     value={form.weightKg}
                     onChange={(e) => setForm((f) => ({ ...f, weightKg: e.target.value }))}
                     className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-sweat"
@@ -436,6 +438,10 @@ export function CreateMemberModal({
                     <option value="">Select...</option>
                     <option value="Active">Active</option>
                     <option value="Inactive">Inactive</option>
+                    {/* Statuses the backend sets itself, such as Frozen. */}
+                    {!["", "Active", "Inactive"].includes(form.membershipStatus) && (
+                      <option value={form.membershipStatus}>{form.membershipStatus}</option>
+                    )}
                   </select>
                 </label>
                 <label className="block">
@@ -452,6 +458,9 @@ export function CreateMemberModal({
                     <option value="Expired">Expired</option>
                     <option value="Refunded">Refunded</option>
                     <option value="Cancelled">Cancelled</option>
+                    {!["", "Pending", "Paid", "Failed", "Expired", "Refunded", "Cancelled"].includes(
+                      form.paymentStatus
+                    ) && <option value={form.paymentStatus}>{form.paymentStatus}</option>}
 
                   </select>
                 </label>

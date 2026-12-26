@@ -1227,7 +1227,7 @@ export const helpGuides: HelpGuide[] = [
       },
       {
         title: "Scan a code",
-        body: "Point the QR scanner at a member, coach or PT session code. The fields below fill in automatically.",
+        body: "Point the QR scanner at a member, coach or PT session code. It is sent automatically, and the fields below show what was sent. A member code that does not name a class uses the class from the last coach scan.",
       },
       {
         title: "Enter a value manually",

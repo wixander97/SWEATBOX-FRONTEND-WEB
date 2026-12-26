@@ -132,14 +132,6 @@ export function normalizeTime(time: string): string {
   return `${time}:00`;
 }
 
-/** Convert a datetime-local value to ISO string. */
-export function toIsoDateTime(value: string): string {
-  if (!value) return "";
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toISOString();
-}
-
 /** Format an ISO date/time for display. */
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return "-";

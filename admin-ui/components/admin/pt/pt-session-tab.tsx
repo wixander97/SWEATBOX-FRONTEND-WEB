@@ -11,6 +11,7 @@ import { FormError } from "@/components/ui/field";
 import { useToast } from "@/components/ui/toast";
 import { errorMessageOf } from "@/lib/api/http";
 import { completePtSession } from "@/lib/api/pt-sessions";
+import { jakartaDate } from "@/lib/jakarta-time";
 import {
   CreatePtSessionModal,
   type PtSessionFormValues,
@@ -27,7 +28,6 @@ import {
   type PtSessionParticipant,
   branchLabel,
   coachLabel,
-  formatDateTime,
   formatTime,
   parseList,
   parseTotal,
@@ -225,7 +225,7 @@ export function PtSessionTab() {
       [
         s.coachName || coachName(s.coachId),
         s.branchName || branchName(s.branchId),
-        formatDateTime(s.sessionDate),
+        jakartaDate(s.sessionDate),
         s.trainingType,
         statusLabel(s),
         s.packageName,
@@ -262,11 +262,6 @@ export function PtSessionTab() {
     const found = branches.find((b) => b.id === id);
     return found ? branchLabel(found) : id;
   }
-  function participantCount(s: PtSession): number {
-    if (typeof s.participantCount === "number") return s.participantCount;
-    return Array.isArray(s.participants) ? s.participants.length : 0;
-  }
-
   function isGroup(s: PtSession): boolean {
     return String(s.trainingType ?? "").toLowerCase() === "group";
   }
@@ -319,38 +314,32 @@ export function PtSessionTab() {
   }
 
   async function handleAddMember(session: PtSession, memberId: string) {
-    setError("");
-    try {
-      const res = await authFetch(
-        `${API_BASE_URL}/api/v1/pt-sessions/${session.id}/participants`,
-        {
-          method: "POST",
-          body: JSON.stringify({ memberId }),
-          cache: "no-store",
-        }
-      );
-      if (redirectToLoginIfUnauthorized(res.status)) return;
-      if (!res.ok) {
-        const data = (await res.json().catch(() => ({}))) as { message?: string };
-        setError(data?.message ?? "Failed to add member");
-        setAddMemberTarget(null);
-        return;
+    // Failures are thrown: the dialog stays open and shows them, so the member
+    // can be corrected without starting over.
+    const res = await authFetch(
+      `${API_BASE_URL}/api/v1/pt-sessions/${session.id}/participants`,
+      {
+        method: "POST",
+        body: JSON.stringify({ memberId }),
+        cache: "no-store",
       }
-      setAddMemberTarget(null);
-      invalidateParticipants(session.id);
-      // Refresh the open surface if this session is currently expanded or open
-      // in the detail modal; otherwise defer to next expand/open.
-      if (
-        expandedIdRef.current === session.id ||
-        detailTargetRef.current?.id === session.id
-      ) {
-        void loadParticipants(session.id, { force: true });
-      }
-      void loadSessions(page);
-    } catch {
-      setError("Failed to add member");
-      setAddMemberTarget(null);
+    );
+    if (redirectToLoginIfUnauthorized(res.status)) return;
+    if (!res.ok) {
+      const data = (await res.json().catch(() => ({}))) as { message?: string };
+      throw new Error(data?.message ?? "Failed to add member");
     }
+    setAddMemberTarget(null);
+    invalidateParticipants(session.id);
+    // Refresh the open surface if this session is currently expanded or open
+    // in the detail modal; otherwise defer to next expand/open.
+    if (
+      expandedIdRef.current === session.id ||
+      detailTargetRef.current?.id === session.id
+    ) {
+      void loadParticipants(session.id, { force: true });
+    }
+    void loadSessions(page);
   }
 
   async function handleCancel(session: PtSession, reason: string) {
@@ -392,6 +381,10 @@ export function PtSessionTab() {
       cache: "no-store",
     });
     if (redirectToLoginIfUnauthorized(res.status)) return;
+    if (!res.ok) {
+      setError("Failed to export PT sessions");
+      return;
+    }
     const payload = (await res.json().catch(() => [])) as
       | PtSession[]
       | PagedResponse<PtSession>;
@@ -401,8 +394,6 @@ export function PtSessionTab() {
 
     const val = (s?: string | null) => s || "—";
     const yesNo = (v?: boolean | null) => (v ? "Yes" : "No");
-    const fmtDateTime = (iso?: string | null) =>
-      iso ? new Date(iso).toLocaleString("en-GB") : "—";
     const fmtTime = (t?: string | null) => (t ? t.slice(0, 5) : "—");
 
     const header = [
@@ -427,7 +418,7 @@ export function PtSessionTab() {
           ? s.participantCount
           : Array.isArray(s.participants)
             ? s.participants.length
-            : 0;
+            : null;
       const participantNames = Array.isArray(s.participants) && s.participants.length > 0
         ? s.participants.map((p) => p.memberName ?? p.memberId ?? "").join("; ")
         : "—";
@@ -435,12 +426,13 @@ export function PtSessionTab() {
         val(s.packageName),
         val(s.coachName || coachName(s.coachId)),
         val(s.branchName || branchName(s.branchId)),
-        fmtDateTime(s.sessionDate),
+        jakartaDate(s.sessionDate),
         fmtTime(s.startTime),
         fmtTime(s.endTime),
         val(s.trainingType),
         String(s.maxParticipants ?? 0),
-        String(count),
+        // The session list does not carry participants; unknown is not zero.
+        count === null ? "—" : String(count),
         participantNames,
         statusLabel(s),
         yesNo(s.isCancelled),
@@ -528,7 +520,7 @@ export function PtSessionTab() {
                     <td className="px-4 py-3 text-fg-soft">
                       {s.branchName || branchName(s.branchId)}
                     </td>
-                    <td className="px-4 py-3 text-fg-soft">{formatDateTime(s.sessionDate)}</td>
+                    <td className="px-4 py-3 text-fg-soft">{jakartaDate(s.sessionDate)}</td>
                     <td className="px-4 py-3 text-fg-soft">
                       {formatTime(s.startTime)} - {formatTime(s.endTime)}
                     </td>

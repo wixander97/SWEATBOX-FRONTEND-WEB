@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
 import { SearchableSelect } from "@/components/ui/searchable-select";
 import { isNilBranchId } from "@/components/admin/pt/pt-types";
 import type { SelectOption } from "@/components/admin/pt/pt-types";
@@ -67,6 +67,8 @@ export function PtPackageFormModal({
   onClose,
   onSubmit,
 }: Props) {
+  // Read once: the dialog is mounted per package. Following `initialValues`
+  // wiped the edits whenever the parent re-rendered, including on every save.
   const [form, setForm] = useState<FormState>(() =>
     initialValues
       ? {
@@ -82,23 +84,6 @@ export function PtPackageFormModal({
       : emptyForm()
   );
   const [error, setError] = useState("");
-
-  useEffect(() => {
-    if (initialValues) {
-      setForm({
-        memberId: initialValues.memberId ?? "",
-        name: initialValues.name ?? "",
-        coachId: initialValues.coachId ?? "",
-        branchId: isNilBranchId(initialValues.branchId) ? "" : initialValues.branchId!,
-        sessionCount: initialValues.sessionCount ?? 0,
-        price: initialValues.price ?? 0,
-        isActive: initialValues.isActive ?? true,
-        description: initialValues.description ?? "",
-      });
-    } else {
-      setForm(emptyForm());
-    }
-  }, [initialValues]);
 
   const handleSubmit = useCallback(
     async (e: React.FormEvent) => {
@@ -120,7 +105,8 @@ export function PtPackageFormModal({
         setError("Branch is required");
         return;
       }
-      if (form.sessionCount === undefined || form.sessionCount === null || Number.isNaN(form.sessionCount)) {
+      // The count input reads an empty field as 0.
+      if (!(form.sessionCount >= 1)) {
         setError("Session count is required");
         return;
       }
