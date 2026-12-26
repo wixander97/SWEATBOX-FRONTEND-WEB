@@ -1,7 +1,7 @@
 "use client";
 
 export type ScanResultState = {
-  type: string; // "Coach" | "Member" | "PT" | "Invalid" | "—"
+  type: string; // "Coach check-in" | "Invalid code" | "—" …
   status: "idle" | "loading" | "success" | "failed";
   message: string;
   raw: unknown;

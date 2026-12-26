@@ -58,6 +58,16 @@ export async function listUpcomingClassSchedules(
   return toList(payload);
 }
 
+/** Every class on one day, `date` being `YYYY-MM-DD`. */
+export async function listClassSchedulesOn(date: string): Promise<ApiClass[]> {
+  const query = new URLSearchParams({ date: toIsoClassDate(date) });
+  const payload = await apiGet<ApiClass[] | PagedResponse<ApiClass>>(
+    `/api/v1/class-schedules/date?${query}`,
+    { errorMessage: "Failed to load today's classes" }
+  );
+  return toList(payload);
+}
+
 export function getClassSchedule(id: string, options?: RequestOptions): Promise<ApiClass> {
   return apiGet<ApiClass>(`/api/v1/class-schedules/${encodeURIComponent(id)}`, {
     errorMessage: "Failed to load class details",

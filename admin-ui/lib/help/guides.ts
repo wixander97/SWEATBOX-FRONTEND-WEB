@@ -1227,12 +1227,12 @@ export const helpGuides: HelpGuide[] = [
       },
       {
         title: "Scan a code",
-        body: "Point the QR scanner at a member, coach or PT session code. It is sent automatically, and the fields below show what was sent. A member code that does not name a class uses the class from the last coach scan.",
+        body: "Point the QR scanner at a member, coach or PT session code. One scan is enough: the class is found and the check-in is sent automatically. If a code fits more than one class, pick the right one on the right-hand side.",
       },
       {
         title: "Enter a value manually",
-        body: "If there is no scanner, type the value straight into the field and click Send scan.",
-        target: 'input[aria-label="Scan value"]',
+        body: "If there is no scanner, open Enter a code by hand, type the code and click Check in. The class can be left blank.",
+        target: t("scan-manual"),
       },
       {
         title: "Read the result",
@@ -1246,7 +1246,7 @@ export const helpGuides: HelpGuide[] = [
         summary: "Use the hardware scanner to record attendance at the door.",
         steps: [
           "Open Barcode Scanner from the sidebar.",
-          "Wait for the status banner to read Ready to receive a scan.",
+          "Check that the branch is right and the status banner reads Ready to scan.",
           "Point the scanner at the member's QR code.",
           "Read the result panel to confirm the check-in was accepted.",
         ],
@@ -1258,9 +1258,9 @@ export const helpGuides: HelpGuide[] = [
         summary: "Record a check-in when the scanner is unavailable.",
         steps: [
           "Open Barcode Scanner.",
-          "Type the scan value into the field.",
-          "For a class check-in, enter the class schedule id as well.",
-          "Click Send scan.",
+          "Open Enter a code by hand and choose Coach, Member or PT.",
+          "Type the code. The second field is optional.",
+          "Click Check in.",
           "Read the result panel to confirm the outcome.",
         ],
         keywords: ["manual scan", "type code", "no scanner", "member code"],

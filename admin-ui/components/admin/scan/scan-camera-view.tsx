@@ -5,8 +5,7 @@ import {
   Html5Qrcode,
   Html5QrcodeSupportedFormats,
 } from "html5-qrcode";
-import { BranchSelect } from "./branch-select";
-import { ScanResultPanel } from "./scan-result-panel";
+import { ScanOutcomes, ScanStatus } from "./scan-desk";
 import { useScanStation } from "./use-scan-station";
 
 const CAMERA_ELEMENT_ID = "scan-camera-region";
@@ -16,8 +15,13 @@ type CamState = "stopped" | "starting" | "running" | "error";
 export function ScanCameraView() {
   const [camState, setCamState] = useState<CamState>("stopped");
   const [camError, setCamError] = useState("");
-  const [branchId, setBranchId] = useState("");
-  const { result, activeClassId, scan, setStationBranch } = useScanStation();
+  const station = useScanStation();
+  // The camera keeps the callback it was started with, while `scan` changes
+  // with the selected branch.
+  const scanRef = useRef(station.scan);
+  useEffect(() => {
+    scanRef.current = station.scan;
+  }, [station.scan]);
 
   const scannerRef = useRef<Html5Qrcode | null>(null);
 
@@ -27,14 +31,6 @@ export function ScanCameraView() {
     typeof navigator !== "undefined" &&
     !!navigator.mediaDevices &&
     typeof navigator.mediaDevices.getUserMedia === "function";
-
-  const handleBranchChange = useCallback(
-    (next: string) => {
-      setBranchId(next);
-      setStationBranch(next);
-    },
-    [setStationBranch]
-  );
 
   const stopCamera = useCallback(async () => {
     const scanner = scannerRef.current;
@@ -87,7 +83,7 @@ export function ScanCameraView() {
       await scanner.start(
         { facingMode: "environment" },
         { fps: 10, qrbox: 250 },
-        scan,
+        (decodedText) => scanRef.current(decodedText),
         () => {
           // Per-frame decode failures are expected when no QR is in view.
         },
@@ -108,20 +104,24 @@ export function ScanCameraView() {
       );
       scannerRef.current = null;
     }
-  }, [isSecureContext, hasMediaDevices, scan]);
+  }, [isSecureContext, hasMediaDevices]);
 
   return (
     <div className="space-y-4">
       <div>
         <h1 className="text-2xl font-bold font-display uppercase">Webcam Scanner</h1>
         <p className="text-sm text-muted mt-1">
-          Point the camera at a coach / member / PT session QR code. The decoded value
-          is sent through the same scan pipeline as the manual scanner.
+          Hold a coach, member or PT session code in front of the camera once. The
+          class is found and the check-in is sent automatically.
         </p>
       </div>
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 items-start">
         <div className="bg-card rounded-xl border border-border p-5 space-y-4">
+          <ScanStatus
+            station={station}
+            notListening={camState === "running" ? null : "Start the camera to begin scanning."}
+          />
           <div>
             <div
               id={CAMERA_ELEMENT_ID}
@@ -136,18 +136,6 @@ export function ScanCameraView() {
                     : "Camera is off. Tap “Start camera”."}
               </div>
             )}
-          </div>
-
-          <div>
-            <span className="text-muted text-xs uppercase font-bold">Branch</span>
-            <div className="mt-1">
-              <BranchSelect value={branchId} onChange={handleBranchChange} />
-            </div>
-            <p className="mt-1 text-xs text-muted">
-              {activeClassId
-                ? `Checking members in to class ${activeClassId}.`
-                : "Scan the coach QR first, unless the member QR names its class."}
-            </p>
           </div>
 
           <div className="flex flex-wrap gap-2">
@@ -180,10 +168,7 @@ export function ScanCameraView() {
           </p>
         </div>
 
-        <div className="bg-card rounded-xl border border-border p-5">
-          <h2 className="text-sm uppercase font-bold text-muted mb-4">Last scan</h2>
-          <ScanResultPanel result={result} />
-        </div>
+        <ScanOutcomes station={station} />
       </div>
     </div>
   );

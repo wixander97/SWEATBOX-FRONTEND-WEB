@@ -69,20 +69,25 @@ export async function dispatchScan(request: ScanRequest): Promise<ScanOutcome> {
       (ok ? FALLBACK_SUCCESS[request.mode] : "The check-in was refused.");
     return { ok, message, raw: data };
   } catch (err) {
-    if (err instanceof ApiError) {
-      const message =
-        err.status === 401
-          ? "Session expired — redirecting to login."
-          : err.status === 403
-            ? "Your role is not allowed to record this check-in."
-            : errorMessageOf(err, "The scan could not be processed.");
-      return { ok: false, message, raw: err.body ?? err.status };
-    }
-    // The request may have reached the server, so do not claim it did not.
-    return {
-      ok: false,
-      message: "No answer from the server. Check the connection, then scan again.",
-      raw: String(err),
-    };
+    return failedOutcome(err);
   }
+}
+
+/** A thrown lookup or check-in as something to show at the desk. */
+export function failedOutcome(err: unknown): ScanOutcome {
+  if (err instanceof ApiError) {
+    const message =
+      err.status === 401
+        ? "Session expired — redirecting to login."
+        : err.status === 403
+          ? "Your role is not allowed to record this check-in."
+          : errorMessageOf(err, "The scan could not be processed.");
+    return { ok: false, message, raw: err.body ?? err.status };
+  }
+  // The request may have reached the server, so do not claim it did not.
+  return {
+    ok: false,
+    message: "No answer from the server. Check the connection, then scan again.",
+    raw: String(err),
+  };
 }

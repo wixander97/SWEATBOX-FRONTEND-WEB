@@ -1,33 +1,29 @@
 /**
- * Shared scan parser — ported verbatim from the standalone reference
- * artifacts (components/index.html and components/test-scanner.html) so the
- * admin scanner pages route scanned values exactly the same way as the
- * front-desk scanner.
+ * Reads what a scanned code says. Nothing is looked up here: a field the code
+ * does not carry is simply absent, and `check-in.ts` resolves it.
  *
  * Supported formats (in priority order):
  *   1. Explicit prefix:
- *        COACH|<coachId>|<classScheduleId>
+ *        COACH|<coachId>[|<classScheduleId>]
  *        MEMBER|<memberCode>
- *        PT|<ptSessionId>|<memberId>
+ *        PT|<ptSessionId>[|<memberId>]     (also PTCHECKIN|…)
  *   2. JSON payload:
- *        {"coachId":"…","classScheduleId":"…"}  → coach
- *        {"memberCode":"…"}                       → member
- *        {"ptSessionId":"…","memberId":"…"}      → pt (dispatched to
- *                                               /api/v1/pt-sessions/checkin
- *                                               with body {ptSessionId, memberId})
+ *        {"coachId":"…","classScheduleId":"…"}   the coach portal's QR
+ *        {"ptSessionId":"…","memberId":"…"}
+ *        {"memberCode":"…","branchId":"…","classScheduleId":"…"}
+ *      Only the first field of each is required.
  *   3. Any other non-empty string → member code
  */
 
 export type CoachScanIntent = {
   type: "coach";
   coachId: string;
-  classScheduleId: string;
+  classScheduleId?: string;
 };
 
 export type MemberScanIntent = {
   type: "member";
   memberCode: string;
-  /** Branch and class schedule carried by JSON QR payloads, when present. */
   branchId?: string;
   classScheduleId?: string;
 };
@@ -35,7 +31,7 @@ export type MemberScanIntent = {
 export type PtScanIntent = {
   type: "pt";
   ptSessionId: string;
-  memberId: string;
+  memberId?: string;
 };
 
 export type InvalidScanIntent = {
@@ -43,86 +39,55 @@ export type InvalidScanIntent = {
   reason: string;
 };
 
-export type ScanIntent =
-  | CoachScanIntent
-  | MemberScanIntent
-  | PtScanIntent
-  | InvalidScanIntent;
+/** A code that says who or what it is for. */
+export type CheckInIntent = CoachScanIntent | MemberScanIntent | PtScanIntent;
+export type ScanIntent = CheckInIntent | InvalidScanIntent;
+
+const invalid = (reason: string): InvalidScanIntent => ({ type: "invalid", reason });
 
 export function parseScan(raw: string): ScanIntent {
   const value = raw.trim();
-  if (!value) return { type: "invalid", reason: "Empty scan." };
+  if (!value) return invalid("Empty scan.");
 
   // 1. Explicit prefix format.
-  const upper = value.toUpperCase();
-  if (upper.startsWith("COACH|")) {
-    const parts = value.split("|").map((part) => part.trim());
-    if (parts.length >= 3 && parts[1] && parts[2]) {
-      return {
-        type: "coach",
-        coachId: parts[1],
-        classScheduleId: parts[2],
-      };
+  const [prefix, first, second] = value.split("|").map((part) => part.trim());
+  if (value.includes("|")) {
+    switch (prefix.toUpperCase()) {
+      case "COACH":
+        return first
+          ? { type: "coach", coachId: first, classScheduleId: second || undefined }
+          : invalid("Coach QR is malformed (expected COACH|coachId|classScheduleId).");
+      case "MEMBER":
+        return first
+          ? { type: "member", memberCode: first }
+          : invalid("Member QR is malformed (expected MEMBER|code).");
+      case "PT":
+      case "PTCHECKIN":
+        return first
+          ? { type: "pt", ptSessionId: first, memberId: second || undefined }
+          : invalid("PT QR is malformed (expected PT|ptSessionId|memberId).");
     }
-    return {
-      type: "invalid",
-      reason: "Coach QR is malformed (expected COACH|coachId|classScheduleId).",
-    };
-  }
-  if (upper.startsWith("MEMBER|")) {
-    const code = value.slice(value.indexOf("|") + 1).trim();
-    return code
-      ? { type: "member", memberCode: code }
-      : { type: "invalid", reason: "Member QR is malformed (expected MEMBER|code)." };
-  }
-  if (upper.startsWith("PT|")) {
-    const parts = value.split("|").map((part) => part.trim());
-    if (parts.length >= 3 && parts[1] && parts[2]) {
-      return {
-        type: "pt",
-        ptSessionId: parts[1],
-        memberId: parts[2],
-      };
-    }
-    return {
-      type: "invalid",
-      reason: "PT QR is malformed (expected PT|ptSessionId|memberId).",
-    };
   }
 
   // 2. JSON payload.
-  if (value.charAt(0) === "{") {
-    let obj: Record<string, unknown>;
+  if (value.startsWith("{")) {
+    let payload: Record<string, unknown>;
     try {
-      obj = JSON.parse(value) as Record<string, unknown>;
+      payload = JSON.parse(value) as Record<string, unknown>;
     } catch {
-      return { type: "invalid", reason: "QR JSON could not be parsed." };
+      return invalid("QR JSON could not be parsed.");
     }
-    if (obj && obj.coachId && obj.classScheduleId) {
-      return {
-        type: "coach",
-        coachId: String(obj.coachId).trim(),
-        classScheduleId: String(obj.classScheduleId).trim(),
-      };
-    }
-    if (obj && obj.ptSessionId && obj.memberId) {
-      return {
-        type: "pt",
-        ptSessionId: String(obj.ptSessionId).trim(),
-        memberId: String(obj.memberId).trim(),
-      };
-    }
-    if (obj && obj.memberCode) {
-      const branchId = obj.branchId ? String(obj.branchId).trim() : undefined;
-      const classScheduleId = obj.classScheduleId ? String(obj.classScheduleId).trim() : undefined;
-      return {
-        type: "member",
-        memberCode: String(obj.memberCode).trim(),
-        branchId: branchId || undefined,
-        classScheduleId: classScheduleId || undefined,
-      };
-    }
-    return { type: "invalid", reason: "QR JSON is missing required fields." };
+    const read = (key: string) => String(payload[key] ?? "").trim() || undefined;
+
+    const classScheduleId = read("classScheduleId");
+    const memberCode = read("memberCode");
+    const ptSessionId = read("ptSessionId");
+    const coachId = read("coachId");
+    if (ptSessionId) return { type: "pt", ptSessionId, memberId: read("memberId") };
+    // A member's booking may name its coach too; the member code decides.
+    if (memberCode) return { type: "member", memberCode, branchId: read("branchId"), classScheduleId };
+    if (coachId) return { type: "coach", coachId, classScheduleId };
+    return invalid("QR JSON is missing required fields.");
   }
 
   // 3. Plain member code.
