@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { WorkoutClassPicker } from "@/components/admin/workout-class-picker";
 import { Modal, SecondaryButton, SubmitButton } from "@/components/ui/modal";
 import {
   Field,
@@ -19,7 +20,7 @@ import {
   toTimeInput,
   todayInJakarta,
 } from "@/lib/format";
-import type { ClassSchedule } from "@/lib/class-schedules";
+import type { ClassOccurrence } from "@/lib/workout-occurrences";
 import {
   PUBLISH_MODES,
   modeFromStatus,
@@ -56,8 +57,10 @@ type Props = {
   onClose: () => void;
   /** Absent when creating. */
   workout?: Workout | null;
-  classes: ClassSchedule[];
+  classes: ClassOccurrence[];
   classesLoading?: boolean;
+  classesError?: string | null;
+  onRetryClasses?: () => void;
   /** Preselected occurrence when opened from the class list. */
   defaultClassScheduleId?: string | null;
   onSubmit: (values: WorkoutRequest) => Promise<void>;
@@ -99,6 +102,33 @@ function initialState(
   };
 }
 
+/**
+ * The class a saved workout points at, read from the workout itself. It covers
+ * the time before the list loads, and a class the list leaves out because it
+ * was deactivated, so editing never appears to detach it.
+ */
+function linkedOccurrence(
+  workout: Workout | null | undefined,
+  classScheduleId: string
+): ClassOccurrence | null {
+  if (
+    !classScheduleId ||
+    workout?.classScheduleId !== classScheduleId ||
+    !workout.className
+  ) {
+    return null;
+  }
+  return {
+    id: classScheduleId,
+    className: workout.className,
+    classDate: workout.classDate ?? workout.workoutDate,
+    startTime: workout.classStartTime ?? "",
+    endTime: "",
+    coachName: workout.coachName,
+    branchName: workout.branchName,
+  };
+}
+
 const MODE_OPTIONS: {
   value: PublishMode;
   label: string;
@@ -131,6 +161,8 @@ export function WorkoutFormModal({
   workout,
   classes,
   classesLoading,
+  classesError,
+  onRetryClasses,
   defaultClassScheduleId,
   onSubmit,
 }: Props) {
@@ -151,8 +183,10 @@ export function WorkoutFormModal({
   }, [open, workout, defaultClassScheduleId]);
 
   const selectedClass = useMemo(
-    () => classes.find((c) => c.id === form.classScheduleId) ?? null,
-    [classes, form.classScheduleId]
+    () =>
+      classes.find((c) => c.id === form.classScheduleId) ??
+      linkedOccurrence(workout, form.classScheduleId),
+    [classes, form.classScheduleId, workout]
   );
 
   /**
@@ -251,37 +285,24 @@ export function WorkoutFormModal({
             selectedClass
               ? `${formatDate(selectedClass.classDate)} • ${formatTime(
                   selectedClass.startTime
-                )} • ${selectedClass.branchName ?? "-"}`
+                )} • ${selectedClass.branchName || "-"}${
+                  selectedClass.coachName ? ` • ${selectedClass.coachName}` : ""
+                }`
               : "Optional — a workout can be written before its class is scheduled."
           }
           error={fieldErrors.classScheduleId}
         >
-          <select
+          <WorkoutClassPicker
             id="wf-class"
-            className={inputClass(Boolean(fieldErrors.classScheduleId))}
             value={form.classScheduleId}
-            onChange={(e) => chooseClass(e.target.value)}
-            disabled={classesLoading}
-          >
-            <option value="">
-              {classesLoading ? "Loading classes…" : "Not linked to a class"}
-            </option>
-            {classes.map((occurrence) => (
-              <option key={occurrence.id} value={occurrence.id}>
-                {formatDate(occurrence.classDate)} •{" "}
-                {formatTime(occurrence.startTime)} • {occurrence.className}
-                {occurrence.branchName ? ` • ${occurrence.branchName}` : ""}
-              </option>
-            ))}
-            {/* The occurrence a saved workout points at may be outside the
-                upcoming list; keep it selectable so editing does not detach it. */}
-            {form.classScheduleId &&
-            !classes.some((c) => c.id === form.classScheduleId) ? (
-              <option value={form.classScheduleId}>
-                {workout?.className || "Currently linked class"}
-              </option>
-            ) : null}
-          </select>
+            onChange={chooseClass}
+            occurrences={classes}
+            selected={selectedClass}
+            loading={classesLoading}
+            error={classesError}
+            onRetry={onRetryClasses}
+            invalid={Boolean(fieldErrors.classScheduleId)}
+          />
         </Field>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">

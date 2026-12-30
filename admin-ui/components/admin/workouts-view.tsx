@@ -3,8 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { WorkoutFormModal } from "@/components/admin/workout-form-modal";
 import { Badge } from "@/components/ui/badge";
-import { ConfirmDialog } from "@/components/ui/modal";
-import { Modal } from "@/components/ui/modal";
+import { ConfirmDialog, Modal, SecondaryButton } from "@/components/ui/modal";
 import { FIELD_CLASS } from "@/components/ui/field";
 import {
   EmptyState,
@@ -14,17 +13,18 @@ import {
   PanelCard,
 } from "@/components/ui/table-states";
 import { useToast } from "@/components/ui/toast";
-import { apiRequest, errorMessage, readPage } from "@/lib/api/client";
+import { ApiError, apiRequest, errorMessage, readPage } from "@/lib/api/client";
 import { useRole } from "@/contexts/role-context";
 import { formatDate, formatDateTime, formatTime } from "@/lib/format";
 import type { Branch } from "@/lib/branches";
-import type { ClassSchedule } from "@/lib/class-schedules";
+import type { ClassOccurrence } from "@/lib/workout-occurrences";
 import {
   WORKOUT_STATUSES,
   classLabel,
   statusDescription,
   statusIcon,
   statusTone,
+  wasPublished,
   type Workout,
   type WorkoutRequest,
 } from "@/lib/workouts";
@@ -61,11 +61,13 @@ export function WorkoutsView() {
   const toast = useToast();
   const { can } = useRole();
   const canWrite = can("workout.write");
+  const canDelete = can("workout.delete");
 
   const [workouts, setWorkouts] = useState<Workout[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
-  const [classes, setClasses] = useState<ClassSchedule[]>([]);
-  const [classesLoading, setClassesLoading] = useState(true);
+  const [classes, setClasses] = useState<ClassOccurrence[]>([]);
+  const [classesLoading, setClassesLoading] = useState(false);
+  const [classesError, setClassesError] = useState<string | null>(null);
 
   const [filters, setFilters] = useState<Filters>(EMPTY_FILTERS);
   const [searchInput, setSearchInput] = useState("");
@@ -79,6 +81,7 @@ export function WorkoutsView() {
   const [editing, setEditing] = useState<Workout | null>(null);
   const [viewing, setViewing] = useState<Workout | null>(null);
   const [archiving, setArchiving] = useState<Workout | null>(null);
+  const [deleting, setDeleting] = useState<Workout | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -140,27 +143,34 @@ export function WorkoutsView() {
         // The branch filter is a convenience; the list still works without it.
         setBranches([]);
       }
-
-      try {
-        const payload = await apiRequest<unknown>("/api/classes/options");
-        const page = readPage<ClassSchedule>(
-          payload as Parameters<typeof readPage<ClassSchedule>>[0],
-          200
-        );
-        // Newest first: a workout is usually written for a class close to now.
-        setClasses(
-          [...page.items].sort((a, b) =>
-            (b.classDate ?? "").localeCompare(a.classDate ?? "")
-          )
-        );
-      } catch {
-        setClasses([]);
-      } finally {
-        setClassesLoading(false);
-      }
     }
     void loadReferenceData();
   }, []);
+
+  const loadClasses = useCallback(async () => {
+    setClassesLoading(true);
+    setClassesError(null);
+    try {
+      const payload = await apiRequest<{ items: ClassOccurrence[] }>(
+        "/api/classes/options"
+      );
+      setClasses(payload.items);
+    } catch (err) {
+      setClassesError(errorMessage(err));
+    } finally {
+      setClassesLoading(false);
+    }
+  }, []);
+
+  /**
+   * Classes are read when the form opens, not with the page: browsing the list
+   * never needs them, and a class added meanwhile shows up.
+   */
+  function openForm(workout: Workout | null) {
+    setEditing(workout);
+    setFormOpen(true);
+    void loadClasses();
+  }
 
   const hasFilters = useMemo(
     () =>
@@ -230,6 +240,24 @@ export function WorkoutsView() {
     }
   }
 
+  async function deleteWorkout(workout: Workout) {
+    setBusyId(workout.id);
+    try {
+      await apiRequest(`/api/workouts/${workout.id}`, { method: "DELETE" });
+      toast.success("Workout deleted.", workout.title);
+    } catch (err) {
+      toast.error("Could not delete the workout", errorMessage(err));
+      // Already gone: carry on and refresh so the stale row disappears.
+      if (!(err instanceof ApiError && err.status === 404)) return;
+    } finally {
+      setBusyId(null);
+      setDeleting(null);
+    }
+    // Removing the last row of the last page would leave an empty page behind.
+    if (workouts.length === 1 && page > 1) setPage(page - 1);
+    else await load();
+  }
+
   return (
     <div className="space-y-4">
       <PanelCard>
@@ -247,10 +275,7 @@ export function WorkoutsView() {
             {canWrite ? (
               <button
                 type="button"
-                onClick={() => {
-                  setEditing(null);
-                  setFormOpen(true);
-                }}
+                onClick={() => openForm(null)}
                 className="bg-sweat text-black px-4 py-2 rounded-lg text-sm font-bold hover:bg-yellow-400 transition flex items-center justify-center gap-2 w-full lg:w-auto"
               >
                 <i className="fas fa-plus" aria-hidden />
@@ -427,10 +452,7 @@ export function WorkoutsView() {
                             <>
                               <button
                                 type="button"
-                                onClick={() => {
-                                  setEditing(workout);
-                                  setFormOpen(true);
-                                }}
+                                onClick={() => openForm(workout)}
                                 disabled={busy}
                                 className="text-muted hover:text-fg px-2 py-1 disabled:opacity-40"
                                 aria-label={`Edit ${workout.title}`}
@@ -498,6 +520,19 @@ export function WorkoutsView() {
                               ) : null}
                             </>
                           ) : null}
+
+                          {canDelete ? (
+                            <button
+                              type="button"
+                              onClick={() => setDeleting(workout)}
+                              disabled={busy}
+                              className="text-muted hover:text-danger px-2 py-1 disabled:opacity-40"
+                              aria-label={`Delete ${workout.title}`}
+                              title="Delete workout"
+                            >
+                              <i className="fas fa-trash" aria-hidden />
+                            </button>
+                          ) : null}
                         </div>
                       </td>
                     </tr>
@@ -527,6 +562,8 @@ export function WorkoutsView() {
         workout={editing}
         classes={classes}
         classesLoading={classesLoading}
+        classesError={classesError}
+        onRetryClasses={() => void loadClasses()}
         onSubmit={saveWorkout}
       />
 
@@ -615,6 +652,53 @@ export function WorkoutsView() {
         }}
       />
 
+      <ConfirmDialog
+        open={Boolean(deleting) && !wasPublished(deleting)}
+        title="Delete this workout?"
+        destructive
+        confirmLabel="Delete permanently"
+        busy={busyId === deleting?.id}
+        message={
+          deleting ? (
+            <div className="space-y-3">
+              <WorkoutSummary workout={deleting} />
+              <p>
+                The workout is removed permanently and cannot be restored. Its
+                class, bookings and attendance are not affected.
+              </p>
+            </div>
+          ) : null
+        }
+        onCancel={() => setDeleting(null)}
+        onConfirm={() => {
+          if (deleting) void deleteWorkout(deleting);
+        }}
+      />
+
+      <Modal
+        open={wasPublished(deleting)}
+        onClose={() => setDeleting(null)}
+        title="This workout cannot be deleted"
+      >
+        {deleting ? (
+          <div className="space-y-3 text-sm text-fg-soft leading-relaxed">
+            <WorkoutSummary workout={deleting} />
+            <p>
+              It has been published to members, so it is kept as a record of
+              what the class ran.{" "}
+              {deleting.effectiveStatus === "Archived"
+                ? "It is already archived and hidden from members."
+                : "Archive it to hide it from members. If it was published by mistake, unpublish it first: that returns it to a draft, which can be deleted."}
+            </p>
+            <div className="flex justify-end pt-3">
+              <SecondaryButton onClick={() => setDeleting(null)}>
+                Close
+              </SecondaryButton>
+            </div>
+          </div>
+        ) : null}
+      </Modal>
+
       {!canWrite ? (
         <p className="text-xs text-muted">
           <i className="fas fa-lock mr-1.5" aria-hidden />
@@ -622,5 +706,41 @@ export function WorkoutsView() {
         </p>
       ) : null}
     </div>
+  );
+}
+
+/** Names the workout and its class, so the right one is being removed. */
+function WorkoutSummary({ workout }: { workout: Workout }) {
+  return (
+    <dl className="bg-sidebar border border-border rounded-lg p-4 space-y-3">
+      <div>
+        <dt className="text-xs text-muted">Workout</dt>
+        <dd className="text-fg font-bold break-words">{workout.title}</dd>
+      </div>
+      <div>
+        <dt className="text-xs text-muted">Class occurrence</dt>
+        <dd className="text-fg">
+          {workout.className ? (
+            <>
+              {workout.className}
+              <span className="block text-xs text-muted mt-0.5">
+                {[
+                  formatDate(workout.classDate ?? workout.workoutDate),
+                  workout.classStartTime
+                    ? formatTime(workout.classStartTime)
+                    : null,
+                  workout.branchName,
+                  workout.coachName,
+                ]
+                  .filter(Boolean)
+                  .join(" • ")}
+              </span>
+            </>
+          ) : (
+            "Not linked to a class"
+          )}
+        </dd>
+      </div>
+    </dl>
   );
 }

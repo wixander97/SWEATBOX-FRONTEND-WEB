@@ -116,6 +116,19 @@ export function modeFromStatus(status: string): PublishMode {
   return PUBLISH_MODES.draft;
 }
 
+/**
+ * Whether members have been able to read the workout.
+ *
+ * The API refuses to delete one that has: it is history, and is archived
+ * instead. Mirrored here so the portal can explain that up front.
+ */
+export function wasPublished(workout: Workout | null): boolean {
+  return Boolean(
+    workout &&
+      (workout.publishedAt || workout.effectiveStatus === "Published")
+  );
+}
+
 /** A one-line summary of a workout's class, for a table cell. */
 export function classLabel(workout: Workout): string {
   if (!workout.className) return "Unassigned";
