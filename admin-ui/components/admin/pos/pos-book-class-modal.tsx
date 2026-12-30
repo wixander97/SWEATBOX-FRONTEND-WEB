@@ -4,7 +4,7 @@ import { useCallback, useMemo, useState } from "react";
 
 import { errorMessageOf } from "@/lib/api/http";
 import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
-import { bookedCountOf, createClassBooking, getClassEntitlement, remainingSlotsOf, type ApiClass } from "@/lib/api/classes";
+import { bookedCountOf, createClassBooking, getClassEntitlement, remainingSlotsOf, type ApiClass, type ClassEntitlement } from "@/lib/api/classes";
 import {
   dropInOptionSubtitle,
   loadDropInOptions,
@@ -13,8 +13,10 @@ import {
 } from "@/lib/api/drop-in-options";
 import { memberDisplayName, type ApiMember } from "@/lib/api/members";
 import { formatClassDate, weekdayName } from "@/lib/classes/schedule";
-import { bookingCostLabel } from "@/lib/membership-display";
+import { dropInProductLabel } from "@/lib/api/drop-in";
+import { bookingCostLabel, isFounderType } from "@/lib/membership-display";
 import { dropInCartItem, formatRupiah } from "@/lib/pos/cart";
+import { memberDropInOptions } from "@/lib/pos/pricing";
 import { PosCheckoutModal } from "./pos-checkout-modal";
 
 type Props = {
@@ -94,6 +96,20 @@ function isEntitlementProblem(message: string): boolean {
 }
 
 /**
+ * The drop-ins this member can buy for this class, at their own price. The
+ * branch menu, at list price, is only for a backend that does not send them.
+ */
+async function offerFor(
+  entitlement: ClassEntitlement | null,
+  branchName: string
+): Promise<DropInOptionsResult> {
+  const products = entitlement?.dropInOptions ?? [];
+  return products.length > 0
+    ? { options: memberDropInOptions(products, dropInProductLabel), warning: null }
+    : loadDropInOptions(branchName);
+}
+
+/**
  * Book a class for the customer at the counter.
  *
  * The booking itself posts straight to `POST /api/v1/class-bookings` — the same
@@ -142,11 +158,15 @@ export function PosBookClassModal({
     const entitlement = await getClassEntitlement(customer.id, schedule.id);
     return {
       entitlement,
-      offer: entitlement.requiresDropInPurchase ? await loadDropInOptions(branchName) : null,
+      offer: entitlement.requiresDropInPurchase ? await offerFor(entitlement, branchName) : null,
     };
   }, [customer.id, schedule.id, branchName]);
   const check = useLoad(loadCheck, "Failed to check the member's access");
   const entitlement = check.data?.entitlement;
+  /** Every class is already theirs, so nothing is ever sold for one. */
+  const founder =
+    isFounderType(customer.membershipType) &&
+    (customer.membershipStatus ?? "").toLowerCase() === "active";
 
   /**
    * The entitlement is the authority on whether to offer the button. It was
@@ -162,13 +182,13 @@ export function PosBookClassModal({
     if (offerLoading) return;
     setOfferLoading(true);
     try {
-      // Matched by branch *name*: the settings keys are DROP_IN_SINGLE_KEDOYA,
-      // DROP_IN_PASS_PIK2 and so on.
-      setOffer(await loadDropInOptions(branchName));
+      // Asked again, because the first answer may predate the refusal.
+      const latest = await getClassEntitlement(customer.id, schedule.id).catch(() => null);
+      setOffer(await offerFor(latest, branchName));
     } finally {
       setOfferLoading(false);
     }
-  }, [branchName, offerLoading]);
+  }, [branchName, customer.id, schedule.id, offerLoading]);
 
   const book = useCallback(
     async (afterDropIn = false) => {
@@ -189,14 +209,14 @@ export function PosBookClassModal({
         // The customer has nothing to book with: offer what they can buy.
         // After a drop-in has already been paid for, a second refusal is not
         // answered with a second sale — the front desk reads the message.
-        if (!afterDropIn && !dropInPaid && isEntitlementProblem(message)) {
+        if (!founder && !afterDropIn && !dropInPaid && isEntitlementProblem(message)) {
           void openOffer();
         }
       } finally {
         setBusy(false);
       }
     },
-    [busy, duplicate, customer.id, schedule, onBooked, dropInPaid, openOffer]
+    [busy, duplicate, customer.id, schedule, onBooked, dropInPaid, openOffer, founder]
   );
 
   /** The drop-in settled; the class is booked on the strength of it. */
@@ -216,8 +236,8 @@ export function PosBookClassModal({
    * time and detach the payment steps it keys by that id.
    */
   const dropInItems = useMemo(
-    () => (paying ? [dropInCartItem(paying, branchId)] : []),
-    [paying, branchId]
+    () => (paying ? [dropInCartItem(paying, branchId, schedule.id)] : []),
+    [paying, branchId, schedule.id]
   );
 
   return (
@@ -360,7 +380,12 @@ export function PosBookClassModal({
                           </span>
                         </span>
                         <span className="text-sm font-bold text-accent-ink shrink-0">
-                          {formatRupiah(option.price)}
+                          {option.finalPrice != null && option.finalPrice < option.price && (
+                            <s className="block text-[11px] font-normal text-muted text-right">
+                              {formatRupiah(option.price)}
+                            </s>
+                          )}
+                          {formatRupiah(option.finalPrice ?? option.price)}
                         </span>
                       </button>
                     ))}
@@ -368,8 +393,8 @@ export function PosBookClassModal({
                 )}
 
                 <p className="text-[10px] text-muted mt-2">
-                  Price & validity are taken from the System Settings for branch{" "}
-                  {branchName || "this"}; the backend charges from the same source.
+                  Priced by the backend for this member at {branchName || "this branch"}. The
+                  same price is charged at checkout.
                 </p>
               </div>
             )}
@@ -389,7 +414,8 @@ export function PosBookClassModal({
 
             {/* Escape hatch: sell a drop-in even when the refusal was worded in
                 a way this screen did not recognise. */}
-            {!shownOffer &&
+            {!founder &&
+              !shownOffer &&
               !offerLoading &&
               (error ||
                 (refused && !duplicate && isEntitlementProblem(entitlement?.message ?? ""))) && (

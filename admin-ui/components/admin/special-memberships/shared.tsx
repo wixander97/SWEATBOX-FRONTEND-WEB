@@ -7,7 +7,13 @@ import { inputClass } from "@/components/ui/field";
 import { EmptyState, ErrorState, LoadingState } from "@/components/ui/table-states";
 import { memberDisplayName, searchMembers } from "@/lib/api/members";
 
-export type PickedMember = { id: string; name: string; code: string };
+export type PickedMember = {
+  id: string;
+  name: string;
+  code: string;
+  homeClubId?: string | null;
+  homeClubName?: string | null;
+};
 
 /** Search for one member by name, code, phone or email, and pick them. */
 export function MemberPicker({
@@ -84,6 +90,8 @@ export function MemberPicker({
                       id: m.id,
                       name: memberDisplayName(m),
                       code: m.memberCode || "",
+                      homeClubId: m.homeClubBranchId,
+                      homeClubName: m.homeClubBranchName,
                     })
                   }
                   className="w-full px-4 py-2 text-left hover:bg-fg/5"

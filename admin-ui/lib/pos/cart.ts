@@ -71,10 +71,19 @@ export type DropInCartItem = {
   visits: number;
   /** How long the issued pass stays valid, for display only. */
   validityDays?: number;
+  /**
+   * The class it is bought for. Without it the pass is valid on the day it is
+   * paid, so a class on any later day could not be booked with it.
+   */
+  classScheduleId?: string;
 };
 
 /** Turn a configured drop-in tier into the one line a drop-in sale consists of. */
-export function dropInCartItem(option: DropInOption, branchId: string): DropInCartItem {
+export function dropInCartItem(
+  option: DropInOption,
+  branchId: string,
+  classScheduleId?: string
+): DropInCartItem {
   return {
     lineId: newLineId(),
     kind: "dropin",
@@ -84,6 +93,7 @@ export function dropInCartItem(option: DropInOption, branchId: string): DropInCa
     dropInKind: option.kind,
     visits: option.visits,
     validityDays: option.validityDays,
+    classScheduleId,
   };
 }
 

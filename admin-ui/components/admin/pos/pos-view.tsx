@@ -96,6 +96,16 @@ export function PosView() {
           setNotice({ title: "A Founder Membership is assigned by a Super Admin, not sold." });
           return;
         }
+        if (
+          isFounderType(customer.membershipType) &&
+          (customer.membershipStatus ?? "").toLowerCase() === "active"
+        ) {
+          setNotice({
+            title: "This customer holds a Founder Membership.",
+            detail: "Every class at every club is already covered. Book the class directly.",
+          });
+          return;
+        }
         if (isShareholderType(plan.membershipType)) {
           // Re-read: the search result does not say who is a shareholder. When
           // it cannot be read the backend decides at checkout.

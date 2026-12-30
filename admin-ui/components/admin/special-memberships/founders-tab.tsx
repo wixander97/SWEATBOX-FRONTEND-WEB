@@ -15,7 +15,12 @@ import {
   type Founder,
 } from "@/lib/api/special-memberships";
 import { jakartaDate } from "@/lib/jakarta-time";
-import { NEVER_EXPIRES_LABEL } from "@/lib/membership-display";
+import {
+  ALL_CLUBS_LABEL,
+  NEVER_EXPIRES_LABEL,
+  homeClubChoiceProblem,
+  keepHomeClubLabel,
+} from "@/lib/membership-display";
 import { DataTable, MemberCell, MemberPicker, TabHeader, type PickedMember } from "./shared";
 
 const loadFounders = () => listFounders();
@@ -25,6 +30,7 @@ export function FoundersTab() {
   const toast = useToast();
   const { data, error, loading, reload } = useLoad(loadFounders, "Failed to load founders");
   const [assigning, setAssigning] = useState(false);
+  const [moving, setMoving] = useState<Founder | null>(null);
   const [revoking, setRevoking] = useState<Founder | null>(null);
 
   return (
@@ -37,12 +43,13 @@ export function FoundersTab() {
           helpTarget: "founder-assign",
         }}
       >
-        Free, unlimited classes, never expires and valid at every club. It is never shown in
+        Free, unlimited classes, never expires and valid at every active club, whichever one is
+        the home club. It is never shown in
         the catalogue or sold. Founders use the customer app and book like any other member,
         without paying or spending credits.
       </TabHeader>
       <DataTable
-        columns={["Member", "Home Club", "Since", "Expiry", ""]}
+        columns={["Member", "Home Club", "Access", "Since", "Expiry", ""]}
         rows={data}
         error={error}
         loading={loading}
@@ -52,9 +59,18 @@ export function FoundersTab() {
           <tr key={f.memberId}>
             <MemberCell name={f.memberName} code={f.memberCode} email={f.email} />
             <td className="px-4 py-3">{f.branchName || "-"}</td>
+            <td className="px-4 py-3">{ALL_CLUBS_LABEL}</td>
             <td className="px-4 py-3">{jakartaDate(f.since)}</td>
             <td className="px-4 py-3">{NEVER_EXPIRES_LABEL}</td>
-            <td className="px-4 py-3 text-right">
+            <td className="px-4 py-3 text-right whitespace-nowrap">
+              <button
+                type="button"
+                onClick={() => setMoving(f)}
+                aria-label={`Change the home club of ${f.memberName}`}
+                className="text-xs font-bold text-accent-ink mr-4"
+              >
+                Change home club
+              </button>
               <button
                 type="button"
                 onClick={() => setRevoking(f)}
@@ -77,6 +93,16 @@ export function FoundersTab() {
           }}
         />
       )}
+      {moving && (
+        <AssignFounderModal
+          founder={moving}
+          onClose={() => setMoving(null)}
+          onAssigned={(name) => {
+            toast.success("Home club changed.", name);
+            reload();
+          }}
+        />
+      )}
       {revoking && (
         <RevokeFounderModal
           founder={revoking}
@@ -91,15 +117,33 @@ export function FoundersTab() {
   );
 }
 
+/** Assigns the membership or, given a `founder`, moves their home club. */
 function AssignFounderModal({
+  founder,
   onClose,
   onAssigned,
 }: {
+  founder?: Founder;
   onClose: () => void;
   onAssigned: (memberName: string) => void;
 }) {
-  const { data: branches } = useLoad(loadBranches, "Failed to load branches");
-  const [member, setMember] = useState<PickedMember | null>(null);
+  const {
+    data: branches,
+    error: branchesError,
+    loading: branchesLoading,
+    reload: reloadBranches,
+  } = useLoad(loadBranches, "Failed to load branches");
+  const [member, setMember] = useState<PickedMember | null>(
+    founder
+      ? {
+          id: founder.memberId,
+          name: founder.memberName,
+          code: founder.memberCode ?? "",
+          homeClubId: founder.branchId,
+          homeClubName: founder.branchName,
+        }
+      : null
+  );
   const [branchId, setBranchId] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -109,6 +153,11 @@ function AssignFounderModal({
     if (busy) return;
     if (!member) {
       setError("Choose a member first.");
+      return;
+    }
+    const problem = homeClubChoiceProblem(member, branchId, Boolean(founder));
+    if (problem) {
+      setError(problem);
       return;
     }
     setBusy(true);
@@ -125,27 +174,49 @@ function AssignFounderModal({
   }
 
   return (
-    <Modal open onClose={onClose} busy={busy} title="Assign Founder Membership">
+    <Modal
+      open
+      onClose={onClose}
+      busy={busy}
+      title={founder ? "Change Home Club" : "Assign Founder Membership"}
+      subtitle={founder?.memberName}
+    >
       <form onSubmit={submit} className="space-y-4">
         <InfoNote>
-          The member gets free, unlimited access at every club with no expiry date. Their
-          current membership is replaced. No payment is taken.
+          {founder
+            ? "Only the home club changes. The member keeps free, unlimited access at every club."
+            : "The member gets free, unlimited access at every club with no expiry date. Their current membership is replaced, including one held at another club. No payment is taken."}
         </InfoNote>
-        <Field label="Member" htmlFor="founder-member" required>
-          <MemberPicker id="founder-member" value={member} onChange={setMember} />
-        </Field>
+        {!founder && (
+          <Field label="Member" htmlFor="founder-member" required>
+            <MemberPicker
+              id="founder-member"
+              value={member}
+              onChange={(picked) => {
+                setMember(picked);
+                setBranchId("");
+                setError("");
+              }}
+            />
+          </Field>
+        )}
         <Field
           label="Home club"
           htmlFor="founder-branch"
-          hint="Optional. Leave it to keep the member's current home club."
+          required
+          error={branchesError}
+          hint="One home club per member. It does not limit where they can train."
         >
           <select
             id="founder-branch"
             value={branchId}
             onChange={(e) => setBranchId(e.target.value)}
+            disabled={branchesLoading}
             className={inputClass()}
           >
-            <option value="">Keep current</option>
+            <option value="">
+              {branchesLoading ? "Loading clubs…" : keepHomeClubLabel(member, Boolean(founder))}
+            </option>
             {(branches ?? []).map((b) => (
               <option key={b.id} value={b.id}>
                 {branchLabel(b)}
@@ -153,12 +224,21 @@ function AssignFounderModal({
             ))}
           </select>
         </Field>
+        {branchesError && (
+          <button
+            type="button"
+            onClick={reloadBranches}
+            className="text-xs font-bold text-accent-ink"
+          >
+            Load clubs again
+          </button>
+        )}
         <FormError message={error} />
         <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3">
           <SecondaryButton onClick={onClose} disabled={busy}>
             Cancel
           </SecondaryButton>
-          <SubmitButton submitting={busy}>Assign</SubmitButton>
+          <SubmitButton submitting={busy}>{founder ? "Save" : "Assign"}</SubmitButton>
         </div>
       </form>
     </Modal>

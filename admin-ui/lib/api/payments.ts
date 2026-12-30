@@ -165,6 +165,8 @@ export function createDropInPayment(
     memberId: string;
     branchId: string;
     kind: "single" | "pass";
+    /** Makes the pass valid on that class's day instead of today. */
+    classScheduleId?: string;
     notes?: string;
   },
   options?: RequestOptions

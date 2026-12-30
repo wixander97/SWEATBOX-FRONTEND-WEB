@@ -1,4 +1,5 @@
 import type { DropInProduct } from "@/lib/api/drop-in";
+import type { DropInOption } from "@/lib/api/drop-in-options";
 import type { CartItem } from "./cart";
 
 /**
@@ -14,6 +15,30 @@ export type LineQuote = {
   firstTransactionDiscount: number;
   finalPrice: number;
 };
+
+/**
+ * The drop-ins a member may buy for one class, as the entitlement check lists
+ * them. `price` stays the list price, which the checkout itemises discounts
+ * against; `finalPrice` is what this member pays.
+ */
+export function memberDropInOptions(
+  products: readonly DropInProduct[],
+  label: (product: DropInProduct) => string
+): DropInOption[] {
+  return products
+    .filter((p) => p.isEnabled !== false)
+    .map((p): DropInOption => ({
+      id: `${p.branchId}:${p.paymentCategory}`,
+      label: label(p),
+      kind: p.paymentCategory === 3 ? "single" : "pass",
+      visits: p.isUnlimited ? 0 : (p.visits ?? 1),
+      price: p.price,
+      finalPrice: p.finalPrice,
+      validityDays: p.validityDays,
+      branchToken: "",
+    }))
+    .sort((a, b) => (a.kind === "single" ? 0 : 1) - (b.kind === "single" ? 0 : 1));
+}
 
 export type CartSummaryLine = {
   lineId: string;

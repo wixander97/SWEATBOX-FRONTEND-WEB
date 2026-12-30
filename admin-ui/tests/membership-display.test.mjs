@@ -9,6 +9,8 @@ import {
   bookingCostLabel,
   formatClassCredits,
   hasUnlimitedClasses,
+  homeClubChoiceProblem,
+  keepHomeClubLabel,
   membershipExpiryLabel,
   planAllowanceLabel,
   planPriceProblem,
@@ -191,5 +193,27 @@ describe("permissions", () => {
   it("cancelling a whole day is for Admin and Super Admin", () => {
     assert.equal(roleCan("Admin", "class.cancelDay"), true);
     assert.equal(roleCan("Coach", "class.cancelDay"), false);
+  });
+});
+
+describe("founder home club", () => {
+  const atKedoya = { homeClubId: "k", homeClubName: "Kedoya" };
+
+  it("names the club that is kept, or asks for one when there is none", () => {
+    assert.equal(keepHomeClubLabel(atKedoya), "Keep current (Kedoya)");
+    assert.equal(keepHomeClubLabel({ homeClubId: null }), "Select a home club");
+    assert.equal(keepHomeClubLabel(null), "Select a home club");
+  });
+
+  it("only a member without a home club has to choose one", () => {
+    assert.equal(homeClubChoiceProblem(atKedoya, ""), null);
+    assert.equal(homeClubChoiceProblem({ homeClubId: null }, "p"), null);
+    assert.match(homeClubChoiceProblem({ homeClubId: null }, ""), /no home club/);
+  });
+
+  it("moving a founder needs a different club", () => {
+    assert.equal(homeClubChoiceProblem(atKedoya, "p", true), null);
+    assert.match(homeClubChoiceProblem(atKedoya, "k", true), /already/);
+    assert.match(homeClubChoiceProblem(atKedoya, "", true), /new home club/);
   });
 });

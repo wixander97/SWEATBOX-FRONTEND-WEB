@@ -25,7 +25,7 @@ import {
 } from "@/components/admin/members/members.types";
 import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
 import { formatClassDate } from "@/lib/classes/schedule";
-import { NEVER_EXPIRES_LABEL, weeklyLimitLabel } from "@/lib/membership-display";
+import { ALL_CLUBS_LABEL, NEVER_EXPIRES_LABEL, isFounderType, weeklyLimitLabel } from "@/lib/membership-display";
 import { PosQuickRegisterModal } from "./pos-quick-register-modal";
 
 type Props = {
@@ -247,6 +247,8 @@ export function PosCustomerPanel({
   const expired = Boolean(m?.expiryDate) && m?.isExpired === true;
   const inactive = (m?.membershipStatus ?? "").toLowerCase() !== "active";
 
+  const founder = isFounderType(m?.membershipType) && !inactive;
+
   return (
     <div className="border-b border-border">
       {!customer ? (
@@ -355,8 +357,17 @@ export function PosCustomerPanel({
                     tone={expired ? "warn" : "normal"}
                   />
                 )}
+                {m?.homeClubBranchName && (
+                  <ContextRow label="Home club" value={m.homeClubBranchName} />
+                )}
+                {founder && (
+                  <ContextRow label="Access" value={`${ALL_CLUBS_LABEL} · nothing to pay`} />
+                )}
                 {m?.isShareholderEligible && (
-                  <ContextRow label="Shareholder" value="May buy the Shareholder Membership" />
+                  <ContextRow
+                    label="Shareholder"
+                    value={founder ? "Yes" : "May buy the Shareholder Membership"}
+                  />
                 )}
                 <ContextRow label="Credits" value={credits.value} tone={credits.tone} />
                 {(m?.branchMemberships ?? []).map((b) => (

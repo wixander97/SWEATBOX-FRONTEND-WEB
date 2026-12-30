@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import {
   applyPayments,
   dropInLineQuote,
+  memberDropInOptions,
   priceSummaryRows,
   summarizeCart,
 } from "../lib/pos/pricing.ts";
@@ -193,5 +194,28 @@ describe("applyPayments (Pay amount)", () => {
       p: null,
     });
     assert.equal(summary.total, 1_300_000);
+  });
+});
+
+describe("memberDropInOptions", () => {
+  const product = (paymentCategory, price, finalPrice, extra = {}) => ({
+    branchId: "b", paymentCategory, name: "x", price, discount: price - finalPrice, finalPrice,
+    isUnlimited: paymentCategory === 4, visits: paymentCategory === 4 ? null : 1, validityDays: 1,
+    isEnabled: true, ...extra,
+  });
+
+  it("offers the member's own price and keeps the list price for the breakdown", () => {
+    const [single, pass] = memberDropInOptions(
+      [product(4, 175_000, 175_000), product(3, 125_000, 75_000)],
+      (p) => p.name
+    );
+    assert.deepEqual([single.kind, single.price, single.finalPrice], ["single", 125_000, 75_000]);
+    assert.deepEqual([pass.kind, pass.finalPrice, pass.visits], ["pass", 175_000, 0]);
+  });
+
+  it("a free staff price stays sellable, because the list price is kept", () => {
+    const [option] = memberDropInOptions([product(3, 125_000, 0)], (p) => p.name);
+    assert.equal(option.price, 125_000);
+    assert.equal(option.finalPrice, 0);
   });
 });

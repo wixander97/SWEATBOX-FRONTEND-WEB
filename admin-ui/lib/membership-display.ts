@@ -11,6 +11,30 @@ export const SHAREHOLDER_TYPE = "Shareholder";
 
 export const NEVER_EXPIRES_LABEL = "Never expires";
 export const UNLIMITED_CLASSES_LABEL = "Unlimited";
+export const ALL_CLUBS_LABEL = "All clubs";
+
+type HomeClub = { homeClubId?: string | null; homeClubName?: string | null };
+
+/** The empty option of the founder home club list. */
+export function keepHomeClubLabel(member: HomeClub | null, moving = false): string {
+  if (moving || !member?.homeClubId) return "Select a home club";
+  return `Keep current (${member.homeClubName || "home club"})`;
+}
+
+/** Why the chosen home club cannot be saved, or null when it can. */
+export function homeClubChoiceProblem(
+  member: HomeClub,
+  branchId: string,
+  moving = false
+): string | null {
+  if (moving) {
+    if (!branchId) return "Choose the new home club.";
+    return branchId === member.homeClubId ? "That is already the home club." : null;
+  }
+  return branchId || member.homeClubId
+    ? null
+    : "This member has no home club yet. Choose one.";
+}
 
 const isType = (value: string | null | undefined, type: string) =>
   (value ?? "").trim().toLowerCase() === type.toLowerCase();

@@ -1,3 +1,4 @@
+import type { DropInProduct } from "./drop-in";
 import { readPage, type PageInfo } from "./client";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiPut, toList, type PagedResponse, type RequestOptions } from "./http";
 import type {
@@ -457,6 +458,8 @@ export type ClassEntitlement = {
   alreadyBooked: boolean;
   /** No access at the class branch, and a drop-in would give it. */
   requiresDropInPurchase: boolean;
+  /** What this member can buy for the class, at the price they will pay. */
+  dropInOptions?: DropInProduct[] | null;
   message: string;
   /** This booking costs nothing and has no weekly cap. */
   isUnlimited?: boolean;

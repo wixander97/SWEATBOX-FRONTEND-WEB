@@ -301,6 +301,7 @@ export function usePosCheckout(
                   // card payment when the slip number is recorded.
                   branchId: item.branchId,
                   kind: item.dropInKind,
+                  classScheduleId: item.classScheduleId,
                   notes: note,
                 })
               : await createMembershipPayment({

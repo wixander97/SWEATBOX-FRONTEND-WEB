@@ -28,7 +28,10 @@ export type DropInOption = {
   kind: DropInKind;
   /** Classes covered; 0 = unlimited (One Day Pass). */
   visits: number;
+  /** List price. */
   price: number;
+  /** What the selected member pays, when the backend priced it for them. */
+  finalPrice?: number;
   validityDays?: number;
   /** Branch part of the settings key, "" when it applies to every branch. */
   branchToken: string;
