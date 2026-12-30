@@ -1,6 +1,7 @@
 "use client";
 
 import { CART_KIND_LABEL, formatRupiah, type CartItem } from "@/lib/pos/cart";
+import { planAllowanceLabel, planValidityLabel } from "@/lib/membership-display";
 import type { CartSummary } from "@/lib/pos/pricing";
 import { PosPriceSummary } from "./pos-price-summary";
 
@@ -20,12 +21,10 @@ type Props = {
 function lineDetail(item: CartItem): string {
   switch (item.kind) {
     case "membership":
-      return `${item.plan.validityDays} days · ${
+      return `${planValidityLabel(item.plan)} · ${
         (item.plan.planCategory ?? "").toLowerCase() === "regular"
           ? "Gym access"
-          : item.plan.isUnlimitedClasses
-            ? "Unlimited class"
-            : `${item.plan.credits} credit`
+          : planAllowanceLabel(item.plan)
       }`;
     case "dropin":
       return [

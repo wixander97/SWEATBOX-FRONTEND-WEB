@@ -1,6 +1,7 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
 import { MembershipPlanFormModal } from "@/components/admin/membership-plan-form-modal";
 import { Badge } from "@/components/ui/badge";
 import { ConfirmDialog } from "@/components/ui/modal";
@@ -17,6 +18,12 @@ import { useRole } from "@/contexts/role-context";
 import { formatCurrency, formatDate, formatTime } from "@/lib/format";
 import { downloadXlsx } from "@/lib/export";
 import type { Branch } from "@/lib/branches";
+import {
+  NEVER_EXPIRES_LABEL,
+  isFounderType,
+  planAllowanceLabel,
+  planValidityLabel,
+} from "@/lib/membership-display";
 import {
   MEMBERSHIP_TYPES,
   formatAccessDays,
@@ -37,56 +44,40 @@ import {
 
 const COLUMNS = 8;
 
+async function fetchBranches(): Promise<Branch[]> {
+  const data = await apiRequest<Branch[]>("/api/branches");
+  return Array.isArray(data) ? data : [];
+}
+
 export function MembershipPlansView() {
   const toast = useToast();
   const { can } = useRole();
   const canWrite = can("membershipPlan.write");
   const canDelete = can("membershipPlan.delete");
 
-  const [plans, setPlans] = useState<MembershipPlan[]>([]);
-  const [branches, setBranches] = useState<Branch[]>([]);
   const [branchFilter, setBranchFilter] = useState("");
   const [typeFilter, setTypeFilter] = useState("");
   const [search, setSearch] = useState("");
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState<string | null>(null);
 
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<MembershipPlan | null>(null);
   const [deleting, setDeleting] = useState<MembershipPlan | null>(null);
   const [busyId, setBusyId] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await apiRequest<MembershipPlan[]>("/api/membership-plans", {
-        query: { branchId: branchFilter },
-      });
-      setPlans(Array.isArray(data) ? data : []);
-    } catch (err) {
-      setError(errorMessage(err));
-      setPlans([]);
-    } finally {
-      setLoading(false);
-    }
+  const fetchPlans = useCallback(async () => {
+    const data = await apiRequest<MembershipPlan[]>("/api/membership-plans", {
+      query: { branchId: branchFilter },
+    });
+    return Array.isArray(data) ? data : [];
   }, [branchFilter]);
+  const { data, error, loading, reload } = useLoad(
+    fetchPlans,
+    "Failed to load membership plans"
+  );
+  const plans = useMemo(() => data ?? [], [data]);
 
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  useEffect(() => {
-    async function loadBranches() {
-      try {
-        const data = await apiRequest<Branch[]>("/api/branches");
-        setBranches(Array.isArray(data) ? data : []);
-      } catch {
-        setBranches([]);
-      }
-    }
-    void loadBranches();
-  }, []);
+  const { data: branchData } = useLoad(fetchBranches, "Failed to load branches");
+  const branches = branchData ?? [];
 
   const visible = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -152,8 +143,8 @@ export function MembershipPlansView() {
       membershipTypeLabel(p.membershipType),
       num(p.price),
       num(p.memberPrice),
-      p.isUnlimitedClasses ? "Unlimited" : String(p.credits ?? 0),
-      String(p.validityDays ?? 0),
+      planAllowanceLabel(p),
+      isFounderType(p.membershipType) ? NEVER_EXPIRES_LABEL : String(p.validityDays ?? 0),
       yesNo(p.isActive),
       yesNo(p.isUnlimitedClasses),
       yesNo(p.isPtIncluded),
@@ -190,7 +181,7 @@ export function MembershipPlansView() {
       });
       toast.success("Membership plan created.");
     }
-    await load();
+    reload();
   }
 
   /** Active and available-for-sale are both flipped through update. */
@@ -235,7 +226,7 @@ export function MembershipPlansView() {
         },
       });
       toast.success("Membership plan updated.");
-      await load();
+      reload();
     } catch (err) {
       toast.error("Could not update the plan", errorMessage(err));
     } finally {
@@ -250,7 +241,7 @@ export function MembershipPlansView() {
         method: "DELETE",
       });
       toast.success("Membership plan deleted.");
-      await load();
+      reload();
     } catch (err) {
       toast.error("Could not delete the plan", errorMessage(err));
     } finally {
@@ -365,7 +356,7 @@ export function MembershipPlansView() {
                 <ErrorState
                   colSpan={COLUMNS}
                   message={error}
-                  onRetry={() => void load()}
+                  onRetry={reload}
                 />
               ) : visible.length === 0 ? (
                 <EmptyState
@@ -427,13 +418,10 @@ export function MembershipPlansView() {
                       </td>
                       <td className="px-6 py-4 text-xs whitespace-nowrap">
                         <span className="block text-fg">
-                          {plan.isUnlimitedClasses
-                            ? "Unlimited classes"
-                            : `${plan.credits} credit${plan.credits === 1 ? "" : "s"}`}
+                          {planAllowanceLabel(plan)}
                         </span>
                         <span className="text-muted">
-                          {plan.validityDays} day
-                          {plan.validityDays === 1 ? "" : "s"}
+                          {planValidityLabel(plan)}
                           {plan.expiresAtEndOfDay ? " • ends at midnight" : ""}
                         </span>
                       </td>
@@ -492,31 +480,33 @@ export function MembershipPlansView() {
                               >
                                 <i className="fas fa-edit" aria-hidden />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void toggleFlag(plan, "isAvailableForSale")
-                                }
-                                disabled={busy}
-                                className="text-muted hover:text-fg px-2 py-1 disabled:opacity-40"
-                                aria-label={`${plan.isAvailableForSale ? "Stop selling" : "Start selling"} ${plan.planName}`}
-                                title={
-                                  plan.isAvailableForSale
-                                    ? "Stop selling"
-                                    : "Make available for sale"
-                                }
-                              >
-                                <i
-                                  className={`fas ${
-                                    busy
-                                      ? "fa-circle-notch fa-spin"
-                                      : plan.isAvailableForSale
-                                        ? "fa-cart-shopping"
-                                        : "fa-cart-plus"
-                                  }`}
-                                  aria-hidden
-                                />
-                              </button>
+                              {isFounderType(plan.membershipType) ? null : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void toggleFlag(plan, "isAvailableForSale")
+                                  }
+                                  disabled={busy}
+                                  className="text-muted hover:text-fg px-2 py-1 disabled:opacity-40"
+                                  aria-label={`${plan.isAvailableForSale ? "Stop selling" : "Start selling"} ${plan.planName}`}
+                                  title={
+                                    plan.isAvailableForSale
+                                      ? "Stop selling"
+                                      : "Make available for sale"
+                                  }
+                                >
+                                  <i
+                                    className={`fas ${
+                                      busy
+                                        ? "fa-circle-notch fa-spin"
+                                        : plan.isAvailableForSale
+                                          ? "fa-cart-shopping"
+                                          : "fa-cart-plus"
+                                    }`}
+                                    aria-hidden
+                                  />
+                                </button>
+                              )}
                               <button
                                 type="button"
                                 onClick={() => void toggleFlag(plan, "isActive")}
@@ -574,6 +564,8 @@ export function MembershipPlansView() {
       ) : null}
 
       <MembershipPlanFormModal
+        // Remounted per opening, so the form starts from the plan it is given.
+        key={formOpen ? (editing?.id ?? "new") : "closed"}
         open={formOpen}
         onClose={() => {
           setFormOpen(false);

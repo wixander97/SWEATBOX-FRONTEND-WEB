@@ -2,10 +2,11 @@
 
 import { useEffect, useMemo, useState } from "react";
 
-import { formatRupiah, type CartItem } from "@/lib/pos/cart";
+import { formatRupiah, type CartItem, type MembershipCartItem } from "@/lib/pos/cart";
 import { memberDisplayName, type ApiMember } from "@/lib/api/members";
 import { listPaymentMethods, PaymentMethod, PaymentProvider } from "@/lib/api/payments";
-import { applyPayments, type CartSummary } from "@/lib/pos/pricing";
+import { isShareholderType } from "@/lib/membership-display";
+import { applyPayments, applyVoucher, type CartSummary } from "@/lib/pos/pricing";
 import {
   POS_PAYMENT_CHOICES,
   isEdc,
@@ -14,6 +15,7 @@ import {
 } from "./use-pos-checkout";
 import { PosReceiptModal } from "./pos-receipt-modal";
 import { PosPriceSummary } from "./pos-price-summary";
+import { PosVoucherField, type AppliedVoucher } from "./pos-voucher-field";
 import { usePosQuote } from "./use-pos-quote";
 
 type Props = {
@@ -81,6 +83,15 @@ export function PosCheckoutModal({
   const quoting = !providedSummary && ownQuote.loading;
   const [selected, setSelected] = useState<PosPaymentChoice>("qris");
   const [notes, setNotes] = useState("");
+  const [voucherCode, setVoucherCode] = useState("");
+  const [voucher, setVoucher] = useState<AppliedVoucher | null>(null);
+  /** The one line a voucher can be used on. */
+  const shareholderLine = items.find(
+    (item): item is MembershipCartItem =>
+      item.kind === "membership" && isShareholderType(item.plan.membershipType)
+  );
+  const voucherLineId = shareholderLine?.lineId;
+  const voucherPending = Boolean(shareholderLine && voucherCode.trim() && !voucher);
   /** EDC slip reference per payment line — never carried between payments. */
   const [edcNumbers, setEdcNumbers] = useState<Record<string, string>>({});
   const [qrisAvailable, setQrisAvailable] = useState<boolean | null>(null);
@@ -95,10 +106,12 @@ export function PosCheckoutModal({
   const summary = useMemo(
     () =>
       applyPayments(
-        quoted,
+        voucher && voucherLineId
+          ? applyVoucher(quoted, voucherLineId, voucher.discount)
+          : quoted,
         Object.fromEntries(steps.map((step) => [step.lineId, step.payment]))
       ),
-    [quoted, steps]
+    [quoted, steps, voucher, voucherLineId]
   );
 
   const running = phase !== "idle";
@@ -193,6 +206,17 @@ export function PosCheckoutModal({
                 </div>
               </div>
 
+              {shareholderLine && (
+                <PosVoucherField
+                  memberId={customer.id}
+                  membershipPlanId={shareholderLine.plan.id}
+                  code={voucherCode}
+                  onCodeChange={setVoucherCode}
+                  applied={voucher}
+                  onApplied={setVoucher}
+                />
+              )}
+
               <label className="block">
                 <span className="text-muted text-xs uppercase font-bold">Notes</span>
                 <input
@@ -211,8 +235,10 @@ export function PosCheckoutModal({
 
               <button
                 type="button"
-                onClick={() => void checkout.start({ choice: selected, notes })}
-                disabled={checkout.isBusy() || quoting}
+                onClick={() =>
+                  void checkout.start({ choice: selected, notes, voucherCode: voucher?.code })
+                }
+                disabled={checkout.isBusy() || quoting || voucherPending}
                 className="w-full bg-sweat text-black py-3 rounded-lg text-sm font-bold hover:brightness-95 transition disabled:opacity-60"
               >
                 {quoting ? "Calculating price…" : `Pay ${formatRupiah(summary.total)}`}

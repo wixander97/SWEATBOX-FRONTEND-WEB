@@ -43,6 +43,8 @@ export type Permission =
   | "class.write"
   /** ClassSchedulesController: DELETE. */
   | "class.delete"
+  /** ClassSchedulesController: POST /cancel-day (gym holiday). */
+  | "class.cancelDay"
   /** CoachRateTiersController: POST/PUT/DELETE. */
   | "coachRate.write"
   /** PromoBannersController: POST/PUT/DELETE. */
@@ -51,6 +53,8 @@ export type Permission =
   | "membershipPlan.write"
   /** MembershipPlansController: DELETE. */
   | "membershipPlan.delete"
+  /** SpecialMembershipsController: founders, shareholders and their vouchers. */
+  | "specialMembership.manage"
   /** AgreementsController: POST/PUT on documents. */
   | "agreement.write"
   /** AgreementsController: reading a member's signed copies. */
@@ -114,10 +118,12 @@ const ALLOWED: Record<Permission, Role[]> = {
   "workout.delete": ["SuperAdmin", "Admin"],
   "class.write": ["SuperAdmin", "Admin", "Staff"],
   "class.delete": ["SuperAdmin", "Admin"],
+  "class.cancelDay": ["SuperAdmin", "Admin"],
   "coachRate.write": ["SuperAdmin"],
   "promoBanner.write": ["SuperAdmin", "Admin"],
   "membershipPlan.write": ["SuperAdmin"],
   "membershipPlan.delete": ["SuperAdmin"],
+  "specialMembership.manage": ["SuperAdmin"],
   "agreement.write": ["SuperAdmin"],
   "agreement.readMember": ["SuperAdmin", "Admin", "Staff"],
   "member.register": ["SuperAdmin", "Admin", "Staff"],
@@ -167,6 +173,16 @@ export const DATA_FINANCE_PATHS = [
   "/admin/payroll",
   "/admin/history",
 ] as const;
+
+/** Founder and Shareholder administration, guarded by `specialMembership.manage`. */
+export const SPECIAL_MEMBERSHIPS_PATH = "/admin/special-memberships";
+
+export function isSpecialMembershipsPath(pathname: string): boolean {
+  return (
+    pathname === SPECIAL_MEMBERSHIPS_PATH ||
+    pathname.startsWith(`${SPECIAL_MEMBERSHIPS_PATH}/`)
+  );
+}
 
 export function isDataFinancePath(pathname: string): boolean {
   return DATA_FINANCE_PATHS.some(

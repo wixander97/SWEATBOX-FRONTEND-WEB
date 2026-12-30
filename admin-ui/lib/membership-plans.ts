@@ -27,6 +27,7 @@ export type MembershipPlan = {
   isActive: boolean;
 
   membershipType?: string | null;
+  weeklyBookingLimit?: number | null;
   allowsClassAccess: boolean;
   allowsOpenGymAccess: boolean;
   expiresAtEndOfDay: boolean;
@@ -79,7 +80,7 @@ export type MembershipPlanRequest = {
   memberDiscountPercent: number;
 };
 
-/** The seven products, as `MembershipTypes` on the backend names them. */
+/** The products, as `MembershipTypes` on the backend names them. */
 export const MEMBERSHIP_TYPES = [
   { value: "Unlimited", label: "Unlimited" },
   { value: "OpenGym", label: "Open Gym" },
@@ -88,6 +89,8 @@ export const MEMBERSHIP_TYPES = [
   { value: "DropInPass", label: "Drop In Pass" },
   { value: "WeekUnlimited", label: "1 Week Unlimited" },
   { value: "Limited", label: "Limited" },
+  { value: "Shareholder", label: "Shareholder" },
+  { value: "Founder", label: "Founder" },
 ] as const;
 
 export function membershipTypeLabel(value?: string | null): string {
@@ -156,6 +159,7 @@ export function formatAccessWindow(plan: MembershipPlan): string {
 export function unavailableReason(plan: MembershipPlan): string | null {
   if (plan.isOnSale) return null;
   if (!plan.isActive) return "Plan is inactive";
+  if (plan.membershipType === "Founder") return "Assigned, never sold";
   if (!plan.isAvailableForSale) return "Not available for sale";
   if (plan.salesStartDate || plan.salesEndDate) return "Outside its sales period";
   return "Not available for sale";

@@ -2,8 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
-import { API_BASE_URL } from "@/lib/auth/constants";
-import { authFetch } from "@/lib/auth/client-fetch";
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { branchLabel, listBranches } from "@/lib/api/branches";
+import { effectiveFromFor, type EditScope } from "@/lib/classes/schedule";
+import { todayInJakarta } from "@/lib/format";
 import { formatCountInput, parseCountInput } from "@/lib/number-input";
 import { RecurrenceFields } from "@/components/admin/classes/recurrence-fields";
 import { AssistantCoachSelector } from "@/components/admin/assistant-coach-selector";
@@ -14,7 +16,6 @@ import type {
 } from "@/lib/class-schedules";
 import {
   emptyRecurrence,
-  formatDateOnly,
   isRepeating,
   validateRecurrence,
   weeklyOn,
@@ -107,12 +108,6 @@ type Props = {
   ) => Promise<void>;
 };
 
-type Branch = {
-  id: string;
-  branchName: string;
-  isActive: boolean;
-};
-
 type ClassFormState = {
   className: string;
   coachId: string;
@@ -149,23 +144,32 @@ const HOUR_OPTIONS = Array.from({ length: 13 }, (_, i) => i);
 const MINUTE_OPTIONS = Array.from({ length: 12 }, (_, i) => i * 5);
 const DAY_MINUTES = 24 * 60;
 
-function emptyClassForm(): ClassFormState {
+function initialClassForm(values: Partial<ClassFormValues> = {}): ClassFormState {
+  const startTime = values.startTime ? values.startTime.slice(0, 5) : "08:00";
+  const duration =
+    classDurationMinutes({
+      durationMinutes: values.durationMinutes,
+      startTime,
+      endTime: values.endTime ?? "",
+    }) ?? 60;
   return {
-    className: "",
-    coachId: "",
-    branchId: "",
-    classDate: "",
-    startTime: "08:00",
-    durationHours: 1,
-    durationMinutes: 0,
-    capacity: 20,
-    roomName: "Main Hall",
-    description: "",
-    classType: "",
-    difficultyLevel: "",
-    coachRateTierId: "",
+    className: values.className ?? "",
+    coachId: values.coachId ?? "",
+    branchId: values.branchId ?? "",
+    classDate: values.classDate ? values.classDate.slice(0, 10) : "",
+    startTime,
+    durationHours: Math.floor(duration / 60),
+    durationMinutes: duration % 60,
+    capacity: values.capacity ?? 20,
+    roomName: values.roomName ?? "Main Hall",
+    description: values.description ?? "",
+    classType: values.classType ?? "",
+    difficultyLevel: values.difficultyLevel ?? "",
+    coachRateTierId: values.coachRateTierId ?? "",
   };
 }
+
+const loadBranches = () => listBranches();
 
 // Normalize HH:mm to HH:mm:ss for backend compatibility
 function normalizeTime(time: string): string {
@@ -194,12 +198,12 @@ function endMinutesOf(form: ClassFormState): number | null {
   return start + form.durationHours * 60 + form.durationMinutes;
 }
 
-function todayDate(): string {
-  return formatDateOnly(new Date());
+export function CreateClassModal({ open, ...props }: Props) {
+  // Mounted per opening, so the form always starts from the values it is given.
+  return open ? <ClassForm {...props} /> : null;
 }
 
-export function CreateClassModal({
-  open,
+function ClassForm({
   onClose,
   title = "Create New Class",
   submitLabel = "Create Schedule",
@@ -212,102 +216,47 @@ export function CreateClassModal({
   seriesEdit,
   onManageWorkout,
   onSubmit,
-}: Props) {
+}: Omit<Props, "open">) {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-  const [form, setForm] = useState<ClassFormState>(emptyClassForm());
-  const [branches, setBranches] = useState<Branch[]>([]);
-  const [branchesLoading, setBranchesLoading] = useState(true);
-  const [recurrence, setRecurrence] = useState<RecurrenceRule>(emptyRecurrence());
-  const [assistants, setAssistants] = useState<AssistantCoachAssignment[]>([]);
-  /** "following" rewrites this class and every later one in its series. */
-  const [applyTo, setApplyTo] = useState<"one" | "following">("one");
-  const [effectiveFrom, setEffectiveFrom] = useState("");
+  const [form, setForm] = useState<ClassFormState>(() => initialClassForm(initialValues));
+  const { data: branchData, loading: branchesLoading } = useLoad(
+    loadBranches,
+    "Failed to load branches"
+  );
+  const branches = branchData ?? [];
+  const [assistants, setAssistants] = useState<AssistantCoachAssignment[]>(() =>
+    (initialValues?.assistantCoaches ?? []).map((assistant) => ({
+      coachId: assistant.coachId,
+      coachRateTierId: "coachRateTierId" in assistant ? assistant.coachRateTierId : null,
+    }))
+  );
+  /**
+   * What a series edit applies to. Starts unset on purpose: staff must say
+   * whether future classes change too. "following" rewrites this class and
+   * every later one in its series.
+   */
+  const [applyTo, setApplyTo] = useState<EditScope | null>(null);
+  const [effectiveFrom, setEffectiveFrom] = useState(() =>
+    seriesEdit ? effectiveFromFor(seriesEdit.occurrenceDate, todayInJakarta()) : ""
+  );
+  /** The rule as edited here; null until touched, so a late-loading series shows. */
+  const [editedRecurrence, setRecurrence] = useState<RecurrenceRule | null>(null);
   const startTimeRef = useRef<HTMLInputElement>(null);
-  const seriesRecurrence = seriesEdit?.recurrence ?? null;
-  const occurrenceDate = seriesEdit?.occurrenceDate ?? "";
   const following = Boolean(seriesEdit) && applyTo === "following";
   const showRecurrence = allowRecurrence || following;
-
-  // Load branches
-  useEffect(() => {
-    async function loadBranches() {
-      try {
-        const res = await authFetch(`${API_BASE_URL}/api/v1/branches`);
-        if (res.ok) {
-          const data = (await res.json()) as Branch[];
-          setBranches(data.filter((b) => b.isActive));
-        }
-      } catch {
-        // silently fail, branches will be empty
-      } finally {
-        setBranchesLoading(false);
-      }
-    }
-    void loadBranches();
-  }, []);
-  // Sync form state when initialValues changes (edit / duplicate)
-  useEffect(() => {
-    if (!open) return;
-    if (initialValues) {
-      const startTime = initialValues.startTime ? initialValues.startTime.slice(0, 5) : "08:00";
-      const duration =
-        classDurationMinutes({
-          durationMinutes: initialValues.durationMinutes,
-          startTime,
-          endTime: initialValues.endTime ?? "",
-        }) ?? 60;
-      setForm({
-        className: initialValues.className ?? "",
-        coachId: initialValues.coachId ?? "",
-        branchId: initialValues.branchId ?? "",
-        classDate: initialValues.classDate
-          ? initialValues.classDate.slice(0, 10)
-          : "",
-        startTime,
-        durationHours: Math.floor(duration / 60),
-        durationMinutes: duration % 60,
-        capacity: initialValues.capacity ?? 20,
-        roomName: initialValues.roomName ?? "Main Hall",
-        description: initialValues.description ?? "",
-        classType: initialValues.classType ?? "",
-        difficultyLevel: initialValues.difficultyLevel ?? "",
-        coachRateTierId: initialValues.coachRateTierId ?? "",
-      });
-      setAssistants(
-        (initialValues.assistantCoaches ?? []).map((assistant) => ({
-          coachId: assistant.coachId,
-          coachRateTierId:
-            "coachRateTierId" in assistant ? assistant.coachRateTierId : null,
-        }))
-      );
-    } else {
-      setForm(emptyClassForm());
-      setAssistants([]);
-    }
-    setRecurrence(initialRecurrence ?? emptyRecurrence());
-    setApplyTo("one");
-    setError("");
-  }, [open, initialValues, initialRecurrence]);
-
-  // Effective From starts at this occurrence, but never before today.
-  useEffect(() => {
-    if (!open || !occurrenceDate) return;
-    const today = todayDate();
-    setEffectiveFrom(occurrenceDate < today ? today : occurrenceDate);
-  }, [open, occurrenceDate]);
-
-  // The series rule arrives after the modal opens; it seeds the recurrence block.
-  useEffect(() => {
-    if (open && seriesRecurrence) setRecurrence(seriesRecurrence);
-  }, [open, seriesRecurrence]);
+  const recurrence =
+    editedRecurrence ??
+    (following
+      ? (seriesEdit?.recurrence ?? weeklyOn(effectiveFrom))
+      : (initialRecurrence ?? emptyRecurrence()));
 
   // Duplicate: put the cursor on the one field that usually changes.
   useEffect(() => {
-    if (!open || !focusStartTime) return;
+    if (!focusStartTime) return;
     const timer = setTimeout(() => startTimeRef.current?.focus(), 50);
     return () => clearTimeout(timer);
-  }, [open, focusStartTime]);
+  }, [focusStartTime]);
 
   const durationTotal = form.durationHours * 60 + form.durationMinutes;
   const endMinutes = endMinutesOf(form);
@@ -316,6 +265,10 @@ export function CreateClassModal({
     async (e: FormEvent<HTMLFormElement>) => {
       e.preventDefault();
       setError("");
+      if (seriesEdit && !applyTo) {
+        setError("Choose what to change: this class only, or this and future classes.");
+        return;
+      }
       if (!(form.capacity >= 1)) {
         setError("Capacity must be at least 1");
         return;
@@ -333,8 +286,13 @@ export function CreateClassModal({
           setError("Effective From is required.");
           return;
         }
-        if (effectiveFrom < todayDate()) {
+        if (effectiveFrom < todayInJakarta()) {
           setError("Effective From cannot be in the past.");
+          return;
+        }
+        if (!seriesEdit?.recurrence) {
+          // Saving would replace the real repeat rule with a guess.
+          setError("The recurring schedule could not be loaded. Close and try again.");
           return;
         }
         if (!isRepeating(recurrence)) {
@@ -425,10 +383,10 @@ export function CreateClassModal({
       following,
       effectiveFrom,
       showRecurrence,
+      seriesEdit,
+      applyTo,
     ]
   );
-
-  if (!open) return null;
 
   // Keep an unusual stored length (e.g. 47 min) selectable when editing.
   const minuteOptions = MINUTE_OPTIONS.includes(form.durationMinutes)
@@ -444,13 +402,14 @@ export function CreateClassModal({
       className="fixed inset-0 bg-overlay z-50 flex items-center justify-center backdrop-blur-sm"
       role="presentation"
       onClick={(ev) => {
-        if (ev.target === ev.currentTarget) onClose();
+        if (ev.target === ev.currentTarget && !submitting) onClose();
       }}
     >
       <div
         className="bg-card w-full max-w-lg rounded-2xl border border-border shadow-2xl p-4 sm:p-6 max-h-[90vh] overflow-y-auto"
         id="modal-box"
         role="dialog"
+        aria-modal="true"
         aria-labelledby="modal-title"
       >
         <div className="flex justify-between items-center mb-6">
@@ -471,38 +430,38 @@ export function CreateClassModal({
             <div className="space-y-4">
               {/* Apply changes to (occurrence of a series) */}
               {seriesEdit && (
-                <div className="border border-border rounded-lg p-3 space-y-2 bg-sidebar/40">
-                  <p className="text-xs font-bold uppercase tracking-wider text-muted">
-                    Apply changes to
-                  </p>
-                  <label className="flex items-center gap-2 text-sm text-fg">
-                    <input
-                      type="radio"
-                      name="apply-to"
-                      checked={applyTo === "one"}
-                      onChange={() => setApplyTo("one")}
-                      disabled={submitting}
-                      className="accent-sweat"
-                    />
-                    This class only
-                  </label>
-                  <label className="flex items-center gap-2 text-sm text-fg">
-                    <input
-                      type="radio"
-                      name="apply-to"
-                      checked={applyTo === "following"}
-                      onChange={() => {
-                        setApplyTo("following");
-                        // A series always repeats; seed a rule if the real one is not in yet.
-                        if (!isRepeating(recurrence)) {
-                          setRecurrence(seriesRecurrence ?? weeklyOn(effectiveFrom || occurrenceDate));
-                        }
-                      }}
-                      disabled={submitting}
-                      className="accent-sweat"
-                    />
-                    This and following classes
-                  </label>
+                <fieldset className="border border-border rounded-lg p-3 space-y-2 bg-sidebar/40">
+                  <legend className="text-xs font-bold uppercase tracking-wider text-muted px-1">
+                    Apply changes to <span className="text-danger">*</span>
+                  </legend>
+                  {(
+                    [
+                      ["one", "This class only"],
+                      ["following", "This and future classes"],
+                    ] as const
+                  ).map(([scope, label]) => (
+                    <label key={scope} className="flex items-center gap-2 text-sm text-fg">
+                      <input
+                        type="radio"
+                        name="apply-to"
+                        checked={applyTo === scope}
+                        onChange={() => {
+                          setApplyTo(scope);
+                          setError("");
+                        }}
+                        disabled={submitting}
+                        className="accent-sweat"
+                      />
+                      {label}
+                    </label>
+                  ))}
+                  <p className="text-[11px] text-muted">Past classes never change.</p>
+                  {applyTo === "one" && form.classDate !== seriesEdit.occurrenceDate && (
+                    <p className="text-[11px] text-warning">
+                      Moving this class to another date separates it from the recurring
+                      schedule.
+                    </p>
+                  )}
                   {following && (
                     <div className="text-[11px] text-muted space-y-1 pt-1">
                       {seriesEdit.loading && <p>Loading the recurring schedule...</p>}
@@ -524,19 +483,20 @@ export function CreateClassModal({
                       )}
                     </div>
                   )}
-                </div>
+                </fieldset>
               )}
 
               {/* Class Name */}
               <div>
-                <label className="block text-muted text-sm mb-1">
+                <label htmlFor="cf-class" className="block text-muted text-sm mb-1">
                   Class Name <span className="text-danger">*</span>
                 </label>
                 <input
                   type="text"
                   className={INPUT_CLASS}
                   placeholder="e.g. Boxing 101"
-                  name="className"
+                  id="cf-class"
+                      name="className"
                   value={form.className}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, className: e.target.value }))
@@ -548,10 +508,12 @@ export function CreateClassModal({
               {/* Branch + Location */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-branch" className="block text-muted text-sm mb-1">
                     Branch <span className="text-danger">*</span>
                   </label>
                   <select
+                    id="cf-branch"
+                    required
                     value={form.branchId}
                     onChange={(e) => setForm((f) => ({ ...f, branchId: e.target.value }))}
                     disabled={branchesLoading || following}
@@ -562,7 +524,7 @@ export function CreateClassModal({
 
                     {branches.map((b) => (
                       <option key={b.id} value={b.id}>
-                        {b.branchName}
+                        {branchLabel(b)}
                       </option>
 
                     ))}
@@ -582,13 +544,14 @@ export function CreateClassModal({
                   )}
                 </div>
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-location" className="block text-muted text-sm mb-1">
                     Location <span className="text-danger">*</span>
                   </label>
                   <input
                     type="text"
                     className={INPUT_CLASS}
-                    name="roomName"
+                    id="cf-location"
+                      name="roomName"
                     value={form.roomName}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, roomName: e.target.value }))
@@ -603,29 +566,31 @@ export function CreateClassModal({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {following ? (
                   <div>
-                    <label className="block text-muted text-sm mb-1">
+                    <label htmlFor="cf-effective" className="block text-muted text-sm mb-1">
                       Effective From <span className="text-danger">*</span>
                     </label>
                     <input
                       type="date"
                       className={INPUT_CLASS}
                       style={{ colorScheme: "dark" }}
+                      id="cf-effective"
                       name="effectiveFrom"
                       value={effectiveFrom}
-                      min={todayDate()}
+                      min={todayInJakarta()}
                       onChange={(e) => setEffectiveFrom(e.target.value)}
                       required
                     />
                   </div>
                 ) : (
                   <div>
-                    <label className="block text-muted text-sm mb-1">
-                      Begin Date <span className="text-danger">*</span>
+                    <label htmlFor="cf-date" className="block text-muted text-sm mb-1">
+                      {allowRecurrence ? "Begin Date" : "Date"} <span className="text-danger">*</span>
                     </label>
                     <input
                       type="date"
                       className={INPUT_CLASS}
                       style={{ colorScheme: "dark" }}
+                      id="cf-date"
                       name="classDate"
                       value={form.classDate}
                       onChange={(e) =>
@@ -636,7 +601,7 @@ export function CreateClassModal({
                   </div>
                 )}
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-start" className="block text-muted text-sm mb-1">
                     Start Time <span className="text-danger">*</span>
                   </label>
                   <input
@@ -644,7 +609,8 @@ export function CreateClassModal({
                     type="time"
                     className={`${INPUT_CLASS} ${focusStartTime ? "border-sweat ring-2 ring-sweat/40" : ""}`}
                     style={{ colorScheme: "dark" }}
-                    name="startTime"
+                    id="cf-start"
+                      name="startTime"
                     value={form.startTime}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, startTime: e.target.value }))
@@ -709,12 +675,13 @@ export function CreateClassModal({
 
               {/* Trainer + Assistant Trainer(s) */}
               <div>
-                <label className="block text-muted text-sm mb-1">
+                <label htmlFor="cf-coach" className="block text-muted text-sm mb-1">
                   Trainer <span className="text-danger">*</span>
                 </label>
                 <select
                   className={INPUT_CLASS}
-                  name="coachId"
+                  id="cf-coach"
+                      name="coachId"
                   value={form.coachId}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, coachId: e.target.value }))
@@ -744,14 +711,15 @@ export function CreateClassModal({
               {/* Capacity */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-capacity" className="block text-muted text-sm mb-1">
                     Capacity <span className="text-danger">*</span>
                   </label>
                   <input
                     type="text"
                     inputMode="numeric"
                     className={INPUT_CLASS}
-                    name="capacity"
+                    id="cf-capacity"
+                      name="capacity"
                     value={formatCountInput(form.capacity)}
                     onChange={(e) =>
                       setForm((f) => ({
@@ -767,13 +735,14 @@ export function CreateClassModal({
               {/* Class Type + Difficulty */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-type" className="block text-muted text-sm mb-1">
                     Class Type <span className="text-danger">*</span>
                   </label>
                   <input
                     type="text"
                     className={INPUT_CLASS}
-                    name="classType"
+                    id="cf-type"
+                      name="classType"
                     value={form.classType}
                     onChange={(e) =>
                       setForm((f) => ({ ...f, classType: e.target.value }))
@@ -783,13 +752,14 @@ export function CreateClassModal({
                   />
                 </div>
                 <div>
-                  <label className="block text-muted text-sm mb-1">
+                  <label htmlFor="cf-difficulty" className="block text-muted text-sm mb-1">
                     Difficulty <span className="text-danger">*</span>
                   </label>
                   <input
                     type="text"
                     className={INPUT_CLASS}
-                    name="difficultyLevel"
+                    id="cf-difficulty"
+                      name="difficultyLevel"
                     value={form.difficultyLevel}
                     onChange={(e) =>
                       setForm((f) => ({
@@ -805,12 +775,13 @@ export function CreateClassModal({
 
               {/* Workout / class details — stored in the existing `description` field */}
               <div>
-                <label className="block text-muted text-sm mb-1">
+                <label htmlFor="cf-description" className="block text-muted text-sm mb-1">
                   Workout / Class Details
                 </label>
                 <textarea
                   className={`${INPUT_CLASS} font-mono text-sm leading-relaxed`}
-                  name="description"
+                  id="cf-description"
+                      name="description"
                   value={form.description}
                   onChange={(e) =>
                     setForm((f) => ({ ...f, description: e.target.value }))
@@ -862,7 +833,7 @@ export function CreateClassModal({
                 {submitting
                   ? "Saving..."
                   : following
-                    ? "Save This & Following"
+                    ? "Save This & Future Classes"
                     : submitLabel}
               </button>
             </div>

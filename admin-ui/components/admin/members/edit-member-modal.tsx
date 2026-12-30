@@ -37,10 +37,8 @@ export function EditMemberModal({
   onClose,
   onSuccess,
 }: Props) {
-  const [initialValues, setInitialValues] = useState<Partial<MemberFormState>>(
-    memberToForm(member)
-  );
-  const [email, setEmail] = useState<string | null>(member.email ?? null);
+  /** The list row until the full record has loaded. */
+  const [detail, setDetail] = useState(member);
 
   // Prefetch full member detail to hydrate the form accurately.
   useEffect(() => {
@@ -53,8 +51,7 @@ export function EditMemberModal({
       if (res.ok) {
         const data = (await res.json().catch(() => null)) as ApiMember | null;
         if (data && !cancelled) {
-          setInitialValues(memberToForm(data));
-          setEmail(data.email ?? null);
+          setDetail(data);
         }
       }
     }
@@ -62,7 +59,7 @@ export function EditMemberModal({
     return () => {
       cancelled = true;
     };
-  }, [member.id]);
+  }, [member]);
 
   const handleSubmit = useCallback(
     async (form: MemberFormState) => {
@@ -115,12 +112,13 @@ export function EditMemberModal({
     <CreateMemberModal
       title="Edit member"
       submitLabel="Save changes"
-      initialValues={initialValues}
+      key={detail === member ? "row" : "detail"}
+      initialValues={memberToForm(detail)}
       branches={branches}
       branchesLoading={branchesLoading}
       membershipPlans={membershipPlans}
       membershipPlansLoading={membershipPlansLoading}
-      displayEmail={email}
+      displayEmail={detail.email ?? null}
       branchMemberships={member.branchMemberships}
       onClose={onClose}
       onSubmit={handleSubmit}

@@ -1,23 +1,31 @@
 "use client";
 
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useState, type FormEvent } from "react";
 
 import {
   MEMBERSHIP_SOURCE_OPTIONS,
-  UNLIMITED_CLASSES_LABEL,
   type Branch,
   type MemberFormState,
   type MembershipPlan,
-  calculateExpiryDate,
+  expiryForPlan,
   type BranchMembership,
   branchMembershipLabel,
   emptyMemberForm,
+  formatClassCredits,
+  hasUnlimitedClasses,
 } from "@/components/admin/members/members.types";
+import { useRole } from "@/contexts/role-context";
+import {
+  NEVER_EXPIRES_LABEL,
+  isFounderType,
+  planAllowanceLabel,
+} from "@/lib/membership-display";
 import { InfoNote } from "@/components/ui/field";
 
 type Props = {
   title?: string;
   submitLabel?: string;
+  /** Read once on mount; remount with a new `key` to start from other values. */
   initialValues?: Partial<MemberFormState>;
   branches: Branch[];
   branchesLoading: boolean;
@@ -36,25 +44,26 @@ export function CreateMemberModal({
   initialValues,
   branches,
   branchesLoading,
-  membershipPlans,
+  membershipPlans: allPlans,
   membershipPlansLoading,
   displayEmail,
   branchMemberships,
   onClose,
   onSubmit,
 }: Props) {
-  const [form, setForm] = useState<MemberFormState>(emptyMemberForm());
+  const [form, setForm] = useState<MemberFormState>(() => ({
+    ...emptyMemberForm(),
+    ...initialValues,
+  }));
+  // Only a Super Admin may give or change a Founder Membership.
+  const canManageFounder = useRole().can("specialMembership.manage");
+  const membershipPlans = canManageFounder
+    ? allPlans
+    : allPlans.filter((p) => !isFounderType(p.membershipType));
+  const isFounder = isFounderType(form.membershipType);
+  const founderLocked = isFounder && !canManageFounder;
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState("");
-
-  // Sync form state when initialValues changes (edit mode)
-  useEffect(() => {
-    if (initialValues) {
-      setForm((f) => ({ ...f, ...initialValues }));
-    } else {
-      setForm(emptyMemberForm());
-    }
-  }, [initialValues]);
 
   function handleMembershipPlanChange(planId: string) {
     const plan = membershipPlans.find((p) => p.id === planId);
@@ -64,7 +73,10 @@ export function CreateMemberModal({
       remainingCredits: plan ? String(plan.credits) : f.remainingCredits,
       // An unlimited plan has no credit quota, so the field stops showing one.
       isUnlimitedClasses: plan ? plan.isUnlimitedClasses === true : f.isUnlimitedClasses,
-      expiryDate: plan ? calculateExpiryDate(plan.validityDays) : f.expiryDate,
+      membershipType: plan ? (plan.membershipType ?? "") : f.membershipType,
+      weeklyBookingLimit: plan ? (plan.weeklyBookingLimit ?? null) : f.weeklyBookingLimit,
+      weeklyBookingsRemaining: plan ? null : f.weeklyBookingsRemaining,
+      expiryDate: plan ? expiryForPlan(plan) : f.expiryDate,
     }));
   }
 
@@ -363,18 +375,14 @@ export function CreateMemberModal({
                   <select
                     value={form.membershipPlanId}
                     onChange={(e) => handleMembershipPlanChange(e.target.value)}
-                    disabled={membershipPlansLoading}
+                    disabled={membershipPlansLoading || founderLocked}
                     className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-sweat disabled:opacity-50"
                     required
                   >
                     <option value="">{membershipPlansLoading ? "Loading plans..." : "Select Membership Plan..."}</option>
                     {membershipPlans.map((p) => (
                       <option key={p.id} value={p.id}>
-                        {p.planName} (
-                        {p.isUnlimitedClasses
-                          ? `${UNLIMITED_CLASSES_LABEL} classes`
-                          : `${p.credits} credits`}
-                        )
+                        {p.planName} ({planAllowanceLabel(p)})
                       </option>
                     ))}
                     {!membershipPlansLoading && membershipPlans.length === 0 && (
@@ -382,18 +390,25 @@ export function CreateMemberModal({
                     )}
                     {!membershipPlansLoading && form.membershipPlanId && !membershipPlans.find((p) => p.id === form.membershipPlanId) && (
                       <option value={form.membershipPlanId} disabled>
-                        ⚠️ Plan not found (ID: {form.membershipPlanId})
+                        {isFounder
+                          ? "Founder Membership"
+                          : `⚠️ Plan not found (ID: ${form.membershipPlanId})`}
                       </option>
                     )}
                   </select>
+                  {founderLocked && (
+                    <span className="block text-xs text-muted mt-1">
+                      Only a Super Admin can change a Founder Membership.
+                    </span>
+                  )}
                 </label>
                 <label className="block">
                   <span className="text-muted text-xs uppercase font-bold">Remaining Credits <span className="text-danger">*</span></span>
-                  {form.isUnlimitedClasses ? (
-                    // Unlimited plans have no credit quota — never show "0" here.
+                  {hasUnlimitedClasses(form) || form.weeklyBookingLimit != null ? (
+                    // These plans have no credit quota — never show "0" here.
                     <input
                       type="text"
-                      value={UNLIMITED_CLASSES_LABEL}
+                      value={formatClassCredits({ ...form, remainingCredits: null })}
                       readOnly
                       className="mt-1 w-full bg-fg/5 border border-border rounded-lg px-3 py-2 text-muted cursor-not-allowed"
                     />
@@ -420,13 +435,22 @@ export function CreateMemberModal({
                 </label>
                 <label className="block">
                   <span className="text-muted text-xs uppercase font-bold">Expiry Date</span>
-                  <input
-                    type="date"
-                    value={form.expiryDate}
-                    onChange={(e) => setForm((f) => ({ ...f, expiryDate: e.target.value }))}
-                    className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-sweat"
-                    style={{ colorScheme: "dark" }}
-                  />
+                  {isFounder ? (
+                    <input
+                      type="text"
+                      value={NEVER_EXPIRES_LABEL}
+                      readOnly
+                      className="mt-1 w-full bg-fg/5 border border-border rounded-lg px-3 py-2 text-muted cursor-not-allowed"
+                    />
+                  ) : (
+                    <input
+                      type="date"
+                      value={form.expiryDate}
+                      onChange={(e) => setForm((f) => ({ ...f, expiryDate: e.target.value }))}
+                      className="mt-1 w-full bg-sidebar border border-border rounded-lg px-3 py-2 text-fg focus:outline-none focus:border-sweat"
+                      style={{ colorScheme: "dark" }}
+                    />
+                  )}
                 </label>
                 <label className="block">
                   <span className="text-muted text-xs uppercase font-bold">Membership Status</span>

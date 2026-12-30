@@ -21,6 +21,8 @@ export type CartSummaryLine = {
   subtotal: number;
   memberDiscount: number;
   firstTransactionDiscount: number;
+  /** Shareholder voucher applied at checkout. */
+  voucherDiscount?: number;
   total: number;
   quoted: boolean;
 };
@@ -30,7 +32,8 @@ export type CartSummary = {
   subtotal: number;
   memberDiscount: number;
   firstTransactionDiscount: number;
-  /** Member discount plus first transaction discount. */
+  voucherDiscount: number;
+  /** Member discount, first transaction discount and voucher. */
   discount: number;
   total: number;
   /** False when at least one line fell back to its cart price. */
@@ -118,15 +121,42 @@ function totals(lines: CartSummaryLine[]): CartSummary {
     lines.reduce((acc, line) => acc + pick(line), 0);
   const memberDiscount = sum((l) => l.memberDiscount);
   const firstTransactionDiscount = sum((l) => l.firstTransactionDiscount);
+  const voucherDiscount = sum((l) => l.voucherDiscount ?? 0);
   return {
     lines,
     subtotal: sum((l) => l.subtotal),
     memberDiscount,
     firstTransactionDiscount,
-    discount: memberDiscount + firstTransactionDiscount,
+    voucherDiscount,
+    discount: memberDiscount + firstTransactionDiscount + voucherDiscount,
     total: sum((l) => l.total),
     complete: lines.every((l) => l.quoted),
   };
+}
+
+/**
+ * The summary with a voucher the backend quoted for one line.
+ *
+ * The backend gives one discount per purchase, so the voucher replaces the
+ * first transaction discount on that line rather than adding to it.
+ */
+export function applyVoucher(
+  summary: CartSummary,
+  lineId: string,
+  voucherDiscount: number
+): CartSummary {
+  return totals(
+    summary.lines.map((line) =>
+      line.lineId === lineId
+        ? {
+            ...line,
+            firstTransactionDiscount: 0,
+            voucherDiscount,
+            total: line.total + line.firstTransactionDiscount - voucherDiscount,
+          }
+        : line
+    )
+  );
 }
 
 /**
@@ -146,11 +176,17 @@ export function applyPayments(
       if (!payment || payment.finalAmount == null) return line;
       const discount = payment.discount ?? 0;
       const firstTransactionDiscount = payment.firstTransactionDiscount ?? 0;
+      // The payment reports one discount; the voucher part is what was quoted.
+      const voucherDiscount = Math.min(
+        line.voucherDiscount ?? 0,
+        Math.max(0, discount - firstTransactionDiscount)
+      );
       return {
         lineId: line.lineId,
         subtotal: payment.amount ?? payment.finalAmount + discount,
-        memberDiscount: Math.max(0, discount - firstTransactionDiscount),
+        memberDiscount: Math.max(0, discount - firstTransactionDiscount - voucherDiscount),
         firstTransactionDiscount,
+        voucherDiscount,
         total: payment.finalAmount,
         quoted: true,
       };
@@ -159,7 +195,7 @@ export function applyPayments(
 }
 
 export type PriceSummaryRow = {
-  key: "subtotal" | "discount" | "member-discount" | "first-transaction" | "total";
+  key: "subtotal" | "discount" | "member-discount" | "first-transaction" | "voucher" | "total";
   label: string;
   amount: number;
   /** Shown as "-Rp …". */
@@ -192,6 +228,15 @@ export function priceSummaryRows(summary: CartSummary): PriceSummaryRow[] {
       key: "first-transaction",
       label: "First transaction discount",
       amount: summary.firstTransactionDiscount,
+      negative: true,
+      detail: true,
+    });
+  }
+  if (summary.voucherDiscount > 0) {
+    rows.push({
+      key: "voucher",
+      label: "Voucher",
+      amount: summary.voucherDiscount,
       negative: true,
       detail: true,
     });

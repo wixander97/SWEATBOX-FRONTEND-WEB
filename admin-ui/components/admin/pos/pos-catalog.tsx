@@ -26,6 +26,13 @@ import {
   type ClassBooking,
 } from "@/lib/api/classes";
 import type { ApiMember } from "@/lib/api/members";
+import { formatClassDate } from "@/lib/classes/schedule";
+import {
+  isFounderType,
+  isShareholderType,
+  planAllowanceLabel,
+  planValidityLabel,
+} from "@/lib/membership-display";
 import {
   formatRupiah,
   newLineId,
@@ -59,14 +66,6 @@ type Props = {
   onBooked?: () => void;
 };
 
-function formatDate(iso?: string | null): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? "-"
-    : d.toLocaleDateString("en-GB", { day: "2-digit", month: "short" });
-}
-
 /**
  * Which membership shape a plan is, for the card subtitle.
  *
@@ -75,12 +74,11 @@ function formatDate(iso?: string | null): string {
  * everything else is credit-based.
  */
 function planSubtitle(plan: MembershipPlan): string {
-  const days = `${plan.validityDays} days`;
+  const days = planValidityLabel(plan);
   if ((plan.planCategory ?? "").toLowerCase() === "regular") {
     return `${days} · Gym access (no classes)`;
   }
-  if (plan.isUnlimitedClasses) return `${days} · Unlimited class`;
-  return `${days} · ${plan.credits} credit`;
+  return `${days} · ${planAllowanceLabel(plan)}`;
 }
 
 function Card({
@@ -294,7 +292,10 @@ export function PosCatalog({
         ? plans.filter(
             (p) =>
               !isDropInPlan(p) &&
-              inBranch(p.branchId) &&
+              // Founder is assigned, never sold. Shareholder covers both clubs,
+              // so it is sold at either; the invoice keeps the plan's branch.
+              !isFounderType(p.membershipType) &&
+              (isShareholderType(p.membershipType) || inBranch(p.branchId)) &&
               matches(p.planName, p.description, p.planCategory)
           )
         : [],
@@ -496,7 +497,9 @@ export function PosCatalog({
                             ? `Member rate · was ${formatRupiah(plan.price ?? 0)}`
                             : plan.isPtIncluded
                               ? `Includes ${plan.ptSessions ?? 0} PT sessions`
-                              : isDiscountEligibleType(plan.membershipType)
+                              : isShareholderType(plan.membershipType)
+                                ? "Shareholders only"
+                                : isDiscountEligibleType(plan.membershipType)
                                 ? "Member rate applies at any branch"
                                 : plan.planCategory
                         }
@@ -555,7 +558,7 @@ export function PosCatalog({
                       <Card
                         key={c.id}
                         title={c.className}
-                        subtitle={`${formatDate(c.classDate)} · ${c.startTime?.slice(0, 5) ?? "-"}–${c.endTime?.slice(0, 5) ?? "-"}`}
+                        subtitle={`${formatClassDate(c.classDate)} · ${c.startTime?.slice(0, 5) ?? "-"}–${c.endTime?.slice(0, 5) ?? "-"}`}
                         meta={`${c.coachName ?? "-"} · ${c.branchName ?? "-"}`}
                         price={`${bookedCountOf(c)} / ${c.capacity ?? 0} · ${remainingSlotsOf(c)} slot`}
                         disabled={disabled || already || full}

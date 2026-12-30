@@ -12,6 +12,8 @@ import {
   type DropInOptionsResult,
 } from "@/lib/api/drop-in-options";
 import { memberDisplayName, type ApiMember } from "@/lib/api/members";
+import { formatClassDate, weekdayName } from "@/lib/classes/schedule";
+import { bookingCostLabel } from "@/lib/membership-display";
 import { dropInCartItem, formatRupiah } from "@/lib/pos/cart";
 import { PosCheckoutModal } from "./pos-checkout-modal";
 
@@ -27,18 +29,6 @@ type Props = {
   /** Fired after a booking lands, so the customer panel can refresh. */
   onBooked: (schedule: ApiClass) => void;
 };
-
-function formatDate(iso?: string | null): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime())
-    ? "-"
-    : d.toLocaleDateString("en-GB", {
-        weekday: "long",
-        day: "2-digit",
-        month: "long",
-      });
-}
 
 function Detail({ label, value }: { label: string; value: string }) {
   return (
@@ -158,6 +148,13 @@ export function PosBookClassModal({
   const check = useLoad(loadCheck, "Failed to check the member's access");
   const entitlement = check.data?.entitlement;
 
+  /**
+   * The entitlement is the authority on whether to offer the button. It was
+   * read before a drop-in was paid for, so it no longer counts after one.
+   */
+  const refused = !dropInPaid && entitlement?.canBook === false;
+  const cost = dropInPaid ? null : bookingCostLabel(entitlement, customer);
+
   const duplicate =
     alreadyBookedScheduleIds.includes(schedule.id) || entitlement?.alreadyBooked === true;
 
@@ -253,7 +250,7 @@ export function PosBookClassModal({
 
         <div className="bg-sidebar rounded-lg border border-border px-3 py-1 mb-4">
           <Detail label="Class" value={schedule.className} />
-          <Detail label="Date" value={formatDate(schedule.classDate)} />
+          <Detail label="Date" value={`${weekdayName(schedule.classDate)}, ${formatClassDate(schedule.classDate)}`} />
           <Detail
             label="Time"
             value={`${schedule.startTime?.slice(0, 5) ?? "-"} – ${schedule.endTime?.slice(0, 5) ?? "-"}`}
@@ -377,18 +374,14 @@ export function PosBookClassModal({
               </div>
             )}
 
-            {!shownOffer && (
-              <p className="text-[11px] text-muted mb-3">
-                Classes are deducted from a valid membership entitlement. If the member
-                has none, the POS offers a drop-in after the backend rejects the
-                booking.
-              </p>
+            {!shownOffer && !duplicate && cost && (
+              <p className="text-[11px] text-muted mb-3">{cost}</p>
             )}
 
             <button
               type="button"
               onClick={() => void book()}
-              disabled={busy || duplicate}
+              disabled={busy || duplicate || refused}
               className="w-full bg-sweat text-black py-2.5 rounded-lg text-sm font-bold hover:brightness-95 transition disabled:opacity-50 disabled:cursor-not-allowed"
             >
               {busy ? "Booking…" : error ? "Try booking again" : "Book Class"}
@@ -396,7 +389,10 @@ export function PosBookClassModal({
 
             {/* Escape hatch: sell a drop-in even when the refusal was worded in
                 a way this screen did not recognise. */}
-            {!shownOffer && error && !offerLoading && (
+            {!shownOffer &&
+              !offerLoading &&
+              (error ||
+                (refused && !duplicate && isEntitlementProblem(entitlement?.message ?? ""))) && (
               <button
                 type="button"
                 onClick={() => void openOffer()}

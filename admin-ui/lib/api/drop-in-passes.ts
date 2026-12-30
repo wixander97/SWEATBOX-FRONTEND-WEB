@@ -27,7 +27,8 @@ export type MemberDropInPass = {
     isUnlimitedClasses?: boolean;
     remainingPtSessions?: number;
     joinDate?: string;
-    expiryDate?: string;
+    /** Null = never expires. */
+    expiryDate?: string | null;
   };
   branchId: string;
   branch: {

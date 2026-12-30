@@ -7,12 +7,17 @@ import { API_BASE_URL } from "@/lib/auth/constants";
 import { authFetch } from "@/lib/auth/client-fetch";
 import { downloadXlsx } from "@/lib/export";
 import { EditMemberModal } from "@/components/admin/members/edit-member-modal";
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { readPage } from "@/lib/api/client";
 import { QuickRegisterModal } from "@/components/admin/quick-register-modal";
 import { MemberPointsModal } from "@/components/admin/loyalty/member-points-modal";
+import { Badge } from "@/components/ui/badge";
 import { useRole } from "@/contexts/role-context";
+import { specialMembershipLabel } from "@/lib/membership-display";
 import { MEMBER_TABS, type MemberTab } from "@/lib/member-tabs";
 import {
   branchMembershipLabel,
+  expiryLabel,
   formatClassCredits,
   type ApiMember,
   type Branch,
@@ -34,13 +39,8 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
   const [registerOpen, setRegisterOpen] = useState(false);
   const [memberFilterTab, setMemberFilterTab] = useState<MemberTab>(initialTab);
   const [keyword, setKeyword] = useState("");
-  const [members, setMembers] = useState<ApiMember[]>([]);
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
-  const [totalItems, setTotalItems] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
 
   // Sort state
   const [sortKey, setSortKey] = useState<SortKey | null>(null);
@@ -64,7 +64,6 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   /** The search already applied to the table, which needs no suggestions. */
   const appliedQueryRef = useRef("");
-  const loadIdRef = useRef(0);
 
   const [memberModal, setMemberModal] = useState<
     { mode: "edit"; member: ApiMember } | null
@@ -108,97 +107,68 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
     void loadMembershipPlans();
   }, []);
 
-  const loadMembers = useCallback(
-    async (q: string, tab: MemberTab, targetPage: number) => {
-      // Only the newest request may fill the table: a slow answer for the
-      // previous tab or search must not replace it.
-      const loadId = ++loadIdRef.current;
-      setLoading(true);
-      setError("");
-      const trimmed = q.trim();
-      const params = new URLSearchParams({
-        page: String(targetPage),
-        pageSize: String(pageSize),
-      });
+  // `useLoad` drops a slow answer for the previous tab or search.
+  const loadMembers = useCallback(async () => {
+    const trimmed = keyword.trim();
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
 
-      let endpoint: string;
-      if (trimmed) {
-        endpoint = `${API_BASE_URL}/api/v1/members/search`;
-        params.set("keyword", trimmed);
-      } else {
-        // Every tab but "all" is its own endpoint, named like the tab.
-        endpoint =
-          tab === "all"
-            ? `${API_BASE_URL}/api/v1/members`
-            : `${API_BASE_URL}/api/v1/members/${tab}`;
-        params.set("search", q);
-      }
-      let res: Response;
-      let payload: ApiMember[] | PagedResponse<ApiMember>;
-      try {
-        res = await authFetch(`${endpoint}?${params.toString()}`, {
-          cache: "no-store",
-        });
-        if (redirectToLoginIfUnauthorized(res.status)) return;
-        payload = await res.json().catch(() => []);
-      } catch {
-        if (loadId !== loadIdRef.current) return;
-        setError("Could not reach the server. Check your connection and try again.");
-        setMembers([]);
-        setTotalItems(0);
-        setTotalPages(1);
-        setLoading(false);
-        return;
-      }
-      if (loadId !== loadIdRef.current) return;
+    let endpoint: string;
+    if (trimmed) {
+      endpoint = `${API_BASE_URL}/api/v1/members/search`;
+      params.set("keyword", trimmed);
+    } else {
+      // Every tab but "all" is its own endpoint, named like the tab.
+      endpoint =
+        memberFilterTab === "all"
+          ? `${API_BASE_URL}/api/v1/members`
+          : `${API_BASE_URL}/api/v1/members/${memberFilterTab}`;
+      params.set("search", keyword);
+    }
+    let res: Response;
+    try {
+      res = await authFetch(`${endpoint}?${params.toString()}`, { cache: "no-store" });
+    } catch {
+      throw new Error("Could not reach the server. Check your connection and try again.");
+    }
+    if (redirectToLoginIfUnauthorized(res.status)) return null;
+    const payload = (await res.json().catch(() => [])) as
+      | ApiMember[]
+      | PagedResponse<ApiMember>;
+    if (!res.ok) {
+      const message = Array.isArray(payload) ? undefined : payload.message;
+      throw new Error(message || "Failed to load member data");
+    }
+    return readPage(payload, pageSize);
+  }, [keyword, memberFilterTab, page, pageSize]);
+  const {
+    data: loaded,
+    error,
+    loading: fetching,
+    reload,
+  } = useLoad(loadMembers, "Failed to load member data");
+  // Null without an error: signed out, and on the way to the login page.
+  const loading = fetching || (!loaded && !error);
+  const members = useMemo(() => loaded?.items ?? [], [loaded]);
+  const totalItems = loaded?.totalItems ?? 0;
+  const totalPages = loaded?.totalPages ?? 1;
 
-      if (!res.ok) {
-        const msg =
-          typeof payload === "object" && !Array.isArray(payload)
-            ? payload.message
-            : "Failed to load member data";
-        setError(msg || "Failed to load member data");
-        setMembers([]);
-        setTotalItems(0);
-        setTotalPages(1);
-        setLoading(false);
-        return;
-      }
-
-      if (Array.isArray(payload)) {
-        setMembers(payload);
-        setTotalItems(payload.length);
-        setTotalPages(1);
-      } else {
-        const list = payload.items || payload.data || [];
-        const computedTotalItems =
-          payload.totalCount ?? payload.totalItems ?? payload.total ?? list.length;
-        const computedTotalPages =
-          payload.totalPages ??
-          payload.pageCount ??
-          Math.max(1, Math.ceil(computedTotalItems / (payload.pageSize ?? pageSize)));
-        setMembers(list);
-        setTotalItems(computedTotalItems);
-        setTotalPages(computedTotalPages);
-      }
-      setLoading(false);
-    },
-    [pageSize]
-  );
-
-  useEffect(() => {
-    void loadMembers(keyword, memberFilterTab, page);
-  }, [loadMembers, keyword, memberFilterTab, page]);
+  // Emptying the search box closes the suggestions with it.
+  function changeQuery(query: string) {
+    setMagicQuery(query);
+    if (!query.trim()) {
+      setMagicResults([]);
+      setShowDropdown(false);
+    }
+  }
 
   // Magic search - debounced fetch from /api/v1/members/search
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
 
-    if (!magicQuery.trim()) {
-      setMagicResults([]);
-      setShowDropdown(false);
-      return;
-    }
+    if (!magicQuery.trim()) return;
     // Picking a suggestion or pressing Enter ran this search already.
     if (magicQuery === appliedQueryRef.current) return;
 
@@ -245,7 +215,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
   /** Search covers every member, so it always shows under "All". */
   function applySearch(query: string) {
     appliedQueryRef.current = query;
-    setMagicQuery(query);
+    changeQuery(query);
     setKeyword(query);
     setShowDropdown(false);
     setMemberFilterTab("all");
@@ -328,7 +298,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
       String(m.remainingDropInVisits ?? 0),
       String(m.remainingPtSessions ?? 0),
       fmtDate(m.joinDate),
-      fmtDate(m.expiryDate),
+      expiryLabel(m),
       fmtDate(m.freezeStartDate),
       fmtDate(m.freezeEndDate),
       val(m.homeClubBranchName),
@@ -382,7 +352,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
                 value={magicQuery}
                 onChange={(e) => {
                   appliedQueryRef.current = "";
-                  setMagicQuery(e.target.value);
+                  changeQuery(e.target.value);
                   if (!e.target.value) {
                     setKeyword("");
                     setPage(1);
@@ -545,6 +515,18 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
                   <td className="px-6 py-4">{m.homeClubBranchName || "—"}</td>
                   <td className="px-6 py-4">
                     {m.membershipPlanName || "—"}
+                    {specialMembershipLabel(m.membershipType) && (
+                      <span className="ml-2">
+                        <Badge tone="accent" icon="fa-crown">
+                          {specialMembershipLabel(m.membershipType)}
+                        </Badge>
+                      </span>
+                    )}
+                    {expiryLabel(m) !== "-" && (
+                      <p className="text-xs whitespace-nowrap mt-1">
+                        {m.expiryDate ? `Until ${expiryLabel(m)}` : expiryLabel(m)}
+                      </p>
+                    )}
                     {(m.branchMemberships ?? []).map((b) => (
                       <p key={b.id} className="text-xs text-accent-ink whitespace-nowrap mt-1">
                         + {branchMembershipLabel(b)}
@@ -626,7 +608,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
           membershipPlans={membershipPlans}
           membershipPlansLoading={membershipPlansLoading}
           onClose={() => setMemberModal(null)}
-          onSuccess={() => void loadMembers(keyword, memberFilterTab, page)}
+          onSuccess={reload}
         />
       )}
 
@@ -646,7 +628,7 @@ export function MembersView({ initialTab = "all" }: { initialTab?: MemberTab }) 
         submitLabel="Register Customer"
         onRegistered={() => {
           setPage(1);
-          void loadMembers(keyword, memberFilterTab, 1);
+          reload();
         }}
       />
     </div>

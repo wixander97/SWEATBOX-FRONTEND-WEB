@@ -1,28 +1,26 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  CreateClassModal,
-  type ClassFormValues,
-  type SeriesScope,
-} from "./create-class-modal";
-import { authFetch } from "@/lib/auth/client-fetch";
-import { API_BASE_URL } from "@/lib/auth/constants";
-import { redirectToLoginIfUnauthorized } from "@/lib/auth/client-guard";
-import { classToFormValues, type ApiClass } from "./classes.types";
+import { useCallback, useMemo, useState } from "react";
+
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { ConfirmDialog } from "@/components/ui/modal";
 import {
   endClassSeries,
   getClassSeries,
   seriesToRecurrence,
+  updateClassSchedule,
   updateClassSeries,
 } from "@/lib/api/classes";
 import { errorMessageOf } from "@/lib/api/http";
-import { formatDateOnly, type RecurrenceRule } from "@/lib/classes/recurrence";
-import { ConfirmDialog } from "@/components/ui/modal";
+import type { RecurrenceRule } from "@/lib/classes/recurrence";
+import { dateKey, editTarget, effectiveFromFor } from "@/lib/classes/schedule";
+import { todayInJakarta } from "@/lib/format";
+import { classToFormValues, type ApiClass } from "./classes.types";
+import { CreateClassModal, type ClassFormValues, type SeriesScope } from "./create-class-modal";
 
 type Props = {
-  cls: ApiClass | null;
-  open: boolean;
+  /** Mounted per class: the parent renders this only while one is being edited. */
+  cls: ApiClass;
   onClose: () => void;
   trainerOptions: Array<{ id: string; name: string }>;
   /** Called after a save; series changes pass the backend's summary. */
@@ -33,73 +31,51 @@ type Props = {
 
 export function EditClassModal({
   cls,
-  open,
   onClose,
   trainerOptions,
   onSuccess,
   onManageWorkout,
 }: Props) {
-  const seriesId = cls?.seriesId ?? null;
-  const occurrenceDate = cls?.classDate ? cls.classDate.slice(0, 10) : "";
-  const [seriesRule, setSeriesRule] = useState<RecurrenceRule | null>(null);
-  const [seriesLoading, setSeriesLoading] = useState(false);
-  const [seriesError, setSeriesError] = useState("");
+  const seriesId = cls.seriesId ?? null;
+  const occurrenceDate = dateKey(cls.classDate);
   const [endOpen, setEndOpen] = useState(false);
   const [endDate, setEndDate] = useState("");
   const [ending, setEnding] = useState(false);
   const [endError, setEndError] = useState("");
 
-  // A series occurrence offers "This and following": load the rule it repeats on.
-  useEffect(() => {
-    setSeriesRule(null);
-    setSeriesError("");
-    if (!open || !seriesId) return;
-    const controller = new AbortController();
-    setSeriesLoading(true);
-    getClassSeries(seriesId, { signal: controller.signal })
-      .then((series) => setSeriesRule(seriesToRecurrence(series)))
-      .catch((err) => {
-        if (!controller.signal.aborted) {
-          setSeriesError(errorMessageOf(err, "Failed to load recurring class"));
-        }
-      })
-      .finally(() => {
-        if (!controller.signal.aborted) setSeriesLoading(false);
-      });
-    return () => controller.abort();
-  }, [open, seriesId]);
+  // "This and future classes" edits the rule the series repeats on.
+  const loadRule = useCallback(
+    async () => (seriesId ? seriesToRecurrence(await getClassSeries(seriesId)) : null),
+    [seriesId]
+  );
+  const rule = useLoad(loadRule, "Failed to load recurring class");
 
   const handleSubmit = useCallback(
     async (values: ClassFormValues, recurrence?: RecurrenceRule, scope?: SeriesScope) => {
-      if (!cls) return;
-      if (scope && cls.seriesId && recurrence) {
-        // This and following: the backend rewrites the series from Effective From.
+      const target = editTarget(
+        cls,
+        scope ? "following" : "one",
+        scope?.effectiveFrom ?? "",
+        todayInJakarta()
+      );
+      if (target.kind === "series" && recurrence) {
         const result = await updateClassSeries(
-          cls.seriesId,
+          target.seriesId,
           values,
           recurrence,
-          scope.effectiveFrom
+          target.effectiveFrom
         );
         onSuccess(result.message || "Recurring class updated.");
         return;
       }
-      const res = await authFetch(`${API_BASE_URL}/api/v1/class-schedules/${cls.id}`, {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(values),
-      });
-      if (redirectToLoginIfUnauthorized(res.status)) return;
-      const payload = (await res.json().catch(() => ({}))) as { message?: string };
-      if (!res.ok) {
-        throw new Error(payload.message || "Failed to update class");
-      }
+      await updateClassSchedule(cls.id, values);
       onSuccess();
     },
     [cls, onSuccess]
   );
 
   async function confirmEnd() {
-    if (!seriesId) return;
+    if (!seriesId || ending) return;
     if (!endDate) {
       setEndError("Choose the last date the class runs.");
       return;
@@ -118,18 +94,16 @@ export function EditClassModal({
     }
   }
 
-  // Stable per class: the form resets whenever this object changes.
-  const initialValues = useMemo(() => (cls ? classToFormValues(cls) : undefined), [cls]);
+  const initialValues = useMemo(() => classToFormValues(cls), [cls]);
 
   const seriesEdit = seriesId
     ? {
         occurrenceDate,
-        recurrence: seriesRule,
-        loading: seriesLoading,
-        error: seriesError,
+        recurrence: rule.data,
+        loading: rule.loading,
+        error: rule.error ?? "",
         onEndRepeating: () => {
-          const today = formatDateOnly(new Date());
-          setEndDate(occurrenceDate > today ? occurrenceDate : today);
+          setEndDate(effectiveFromFor(occurrenceDate, todayInJakarta()));
           setEndError("");
           setEndOpen(true);
         },
@@ -139,7 +113,7 @@ export function EditClassModal({
   return (
     <>
       <CreateClassModal
-        open={open}
+        open
         onClose={onClose}
         title="Edit Class"
         submitLabel="Save Changes"
@@ -147,9 +121,7 @@ export function EditClassModal({
         initialValues={initialValues}
         trainerOptions={trainerOptions}
         seriesEdit={seriesEdit}
-        onManageWorkout={
-          cls && onManageWorkout ? () => onManageWorkout(cls) : undefined
-        }
+        onManageWorkout={onManageWorkout ? () => onManageWorkout(cls) : undefined}
         onSubmit={handleSubmit}
       />
       <ConfirmDialog
@@ -174,7 +146,7 @@ export function EditClassModal({
                 id="series-last-date"
                 type="date"
                 value={endDate}
-                min={formatDateOnly(new Date())}
+                min={todayInJakarta()}
                 onChange={(e) => setEndDate(e.target.value)}
                 style={{ colorScheme: "dark" }}
                 className="w-full bg-sidebar border border-border text-fg px-4 py-3 rounded-lg focus:outline-none focus:border-sweat"

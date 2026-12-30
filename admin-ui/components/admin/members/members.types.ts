@@ -1,4 +1,17 @@
 import { todayInJakarta } from "@/lib/format";
+import { jakartaDate } from "@/lib/jakarta-time";
+import {
+  formatClassCredits,
+  isFounderType,
+  membershipExpiryLabel,
+  type ExpirySource,
+} from "@/lib/membership-display";
+
+export {
+  UNLIMITED_CLASSES_LABEL,
+  formatClassCredits,
+  hasUnlimitedClasses,
+} from "@/lib/membership-display";
 
 /** A membership held at another club, alongside the Home Club one. */
 export type BranchMembership = {
@@ -11,13 +24,24 @@ export type BranchMembership = {
   isUnlimitedClasses?: boolean;
   remainingCredits?: number;
   startDate?: string | null;
+  /** Null = never expires. */
   expiryDate?: string | null;
+  membershipType?: string | null;
+  weeklyBookingLimit?: number | null;
+  weeklyBookingsRemaining?: number | null;
 };
+
+/** `06 Oct 2027`, "Never expires", or "-" for someone without a membership. */
+export function expiryLabel(source: ExpirySource | null | undefined): string {
+  return membershipExpiryLabel(source, jakartaDate);
+}
 
 /** "PIK2: 10 Class (5 credits)" — one line per membership at another club. */
 export function branchMembershipLabel(m: BranchMembership): string {
   return `${m.branchName || "Other club"}: ${m.membershipPlanName || "Membership"} (${
-    m.isUnlimitedClasses ? "Unlimited" : `${m.remainingCredits ?? 0} credits`
+    m.isUnlimitedClasses || m.weeklyBookingLimit != null
+      ? formatClassCredits(m)
+      : `${m.remainingCredits ?? 0} credits`
   })`;
 }
 
@@ -46,6 +70,16 @@ export type ApiMember = {
    * never inferred from `remainingCredits === 0`.
    */
   isUnlimitedClasses?: boolean;
+  membershipType?: string | null;
+  /**
+   * Classes a Limited membership may book per week. When set it wins over
+   * `isUnlimitedClasses`. Used/remaining are for this week and null in lists.
+   */
+  weeklyBookingLimit?: number | null;
+  weeklyBookingsUsed?: number | null;
+  weeklyBookingsRemaining?: number | null;
+  /** By-id responses only: may buy the Shareholder plan. */
+  isShareholderEligible?: boolean;
   remainingPtSessions?: number;
   remainingDropInVisits?: number;
   joinDate?: string | null;
@@ -81,40 +115,6 @@ export const MEMBERSHIP_SOURCE_OPTIONS = [
   "Others",
 ] as const;
 
-/** Shown in place of a credit count for a member on an unlimited-class plan. */
-export const UNLIMITED_CLASSES_LABEL = "Unlimited";
-
-/** Anything carrying the backend's class-entitlement pair. */
-export type ClassCreditsSource = {
-  remainingCredits?: number | null;
-  isUnlimitedClasses?: boolean | null;
-};
-
-/**
- * Whether class bookings are unlimited for this member.
- *
- * The only source of truth is the backend's `isUnlimitedClasses`; a zero credit
- * balance says nothing about it.
- */
-export function hasUnlimitedClasses(
-  source: ClassCreditsSource | null | undefined
-): boolean {
-  return source?.isUnlimitedClasses === true;
-}
-
-/**
- * Class entitlement as one display string: "Unlimited" for an unlimited plan,
- * the existing credit count otherwise.
- */
-export function formatClassCredits(
-  source: ClassCreditsSource | null | undefined,
-  fallback = "-"
-): string {
-  if (hasUnlimitedClasses(source)) return UNLIMITED_CLASSES_LABEL;
-  const credits = source?.remainingCredits;
-  return credits === null || credits === undefined ? fallback : String(credits);
-}
-
 export type Branch = {
   id: string;
   branchName: string;
@@ -131,6 +131,8 @@ export type MembershipPlan = {
   isActive: boolean;
   /** Plans marked unlimited grant classes without spending credits. */
   isUnlimitedClasses?: boolean;
+  membershipType?: string | null;
+  weeklyBookingLimit?: number | null;
 };
 
 export type MemberFormState = {
@@ -152,8 +154,12 @@ export type MemberFormState = {
   // Membership
   membershipSource: string;
   remainingCredits: string;
-  /** Display-only: mirrors the member's / selected plan's unlimited flag. */
+  /** Display-only: mirrors the member's / selected plan's allowance. */
   isUnlimitedClasses: boolean;
+  weeklyBookingLimit: number | null;
+  weeklyBookingsRemaining: number | null;
+  /** Display-only: "Founder" fixes the expiry to "never". */
+  membershipType: string;
   remainingPtSessions: string;
   expiryDate: string;
   homeClubBranchId: string;
@@ -206,6 +212,9 @@ export function emptyMemberForm(): MemberFormState {
     membershipSource: "",
     remainingCredits: "0",
     isUnlimitedClasses: false,
+    weeklyBookingLimit: null,
+    weeklyBookingsRemaining: null,
+    membershipType: "",
     remainingPtSessions: "0",
     expiryDate: "",
     homeClubBranchId: "",
@@ -267,6 +276,9 @@ export function memberToForm(m: ApiMember): MemberFormState {
     membershipSource: m.membershipSource ?? "",
     remainingCredits: String(m.remainingCredits ?? 0),
     isUnlimitedClasses: m.isUnlimitedClasses === true,
+    weeklyBookingLimit: m.weeklyBookingLimit ?? null,
+    weeklyBookingsRemaining: m.weeklyBookingsRemaining ?? null,
+    membershipType: m.membershipType ?? "",
     remainingPtSessions: String(m.remainingPtSessions ?? 0),
     expiryDate: parseDate(m.expiryDate),
     homeClubBranchId: m.homeClubBranchId ?? "",
@@ -332,7 +344,12 @@ export function dateTimeToIso(value: string): string | null {
   return d.toISOString();
 }
 
-export function calculateExpiryDate(validityDays: number): string {
+/** Expiry date input value for a newly chosen plan; blank = never expires. */
+export function expiryForPlan(plan: MembershipPlan): string {
+  return isFounderType(plan.membershipType) ? "" : calculateExpiryDate(plan.validityDays);
+}
+
+function calculateExpiryDate(validityDays: number): string {
   // From the Jakarta day: the UTC date is still yesterday until 07:00 WIB.
   const date = new Date(`${todayInJakarta()}T00:00:00.000Z`);
   date.setUTCDate(date.getUTCDate() + validityDays);

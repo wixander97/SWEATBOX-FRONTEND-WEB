@@ -1,12 +1,13 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 
 import { adminPaths } from "@/lib/admin-routes";
 import { API_BASE_URL } from "@/lib/auth/constants";
 import { authFetch } from "@/lib/auth/client-fetch";
-import type { ApiMember } from "@/lib/api/members";
+import { getMember, type ApiMember } from "@/lib/api/members";
+import { isFounderType, isShareholderType } from "@/lib/membership-display";
 import { formatRupiah, hasPackage, type CartItem } from "@/lib/pos/cart";
 import { branchLabel, usePosBranch } from "@/lib/pos/branch-context";
 import { useTheme } from "@/lib/theme";
@@ -72,8 +73,14 @@ export function PosView() {
     setNotice(null);
   }
 
+  /** The customer now, for a check that finishes after they were changed. */
+  const customerIdRef = useRef<string | undefined>(undefined);
+  useEffect(() => {
+    customerIdRef.current = customer?.id;
+  }, [customer?.id]);
+
   const addItem = useCallback(
-    (item: CartItem) => {
+    async (item: CartItem) => {
       setNotice(null);
       if (!customer) {
         setNotice({ title: "Select a customer before adding items." });
@@ -81,6 +88,36 @@ export function PosView() {
       }
       if (item.kind === "pt" && hasPackage(items, item.pkg.id)) {
         setNotice({ title: "That PT package is already in the transaction." });
+        return;
+      }
+      if (item.kind === "membership") {
+        const { plan } = item;
+        if (isFounderType(plan.membershipType)) {
+          setNotice({ title: "A Founder Membership is assigned by a Super Admin, not sold." });
+          return;
+        }
+        if (isShareholderType(plan.membershipType)) {
+          // Re-read: the search result does not say who is a shareholder. When
+          // it cannot be read the backend decides at checkout.
+          const eligible = await getMember(customer.id, { redirectOn401: false })
+            .then((member) => member.isShareholderEligible)
+            .catch(() => undefined);
+          if (customerIdRef.current !== customer.id) return;
+          if (eligible === false) {
+            setNotice({
+              title: "This customer is not eligible for the Shareholder Membership.",
+              detail:
+                "A Super Admin can add them under Special Memberships, then try again.",
+            });
+            return;
+          }
+        }
+        // A second tap while the check was running must not add the plan twice.
+        setItems((current) =>
+          current.some((i) => i.kind === "membership" && i.plan.id === plan.id)
+            ? current
+            : [...current, item]
+        );
         return;
       }
       setItems((current) => [...current, item]);
@@ -231,7 +268,7 @@ export function PosView() {
           <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[1fr_380px] gap-3 sm:gap-4">
             <div data-help-target="pos-catalog" className="bg-card rounded-xl border border-border overflow-hidden min-h-0 flex flex-col">
               <PosCatalog
-                onAdd={addItem}
+                onAdd={(item) => void addItem(item)}
                 customer={customer}
                 branchId={branchId}
                 branchName={branch ? branchLabel(branch) : ""}

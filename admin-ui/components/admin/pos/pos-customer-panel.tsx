@@ -9,8 +9,8 @@ import {
   searchMembers,
   type ApiMember,
 } from "@/lib/api/members";
-import { listMemberUpcomingBookings, type ClassBooking } from "@/lib/api/classes";
-import { listMemberPtPackages, type PtPackage } from "@/lib/api/pt-packages";
+import { listMemberUpcomingBookings } from "@/lib/api/classes";
+import { listMemberPtPackages } from "@/lib/api/pt-packages";
 import {
   getMembershipPlan,
   membershipKindOf,
@@ -20,8 +20,12 @@ import {
 import {
   UNLIMITED_CLASSES_LABEL,
   branchMembershipLabel,
+  expiryLabel,
   hasUnlimitedClasses,
 } from "@/components/admin/members/members.types";
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { formatClassDate } from "@/lib/classes/schedule";
+import { NEVER_EXPIRES_LABEL, weeklyLimitLabel } from "@/lib/membership-display";
 import { PosQuickRegisterModal } from "./pos-quick-register-modal";
 
 type Props = {
@@ -32,12 +36,6 @@ type Props = {
   /** Bumped by the POS after a sale or a booking, to re-read the context. */
   refreshKey?: number;
 };
-
-function formatDate(iso?: string | null): string {
-  if (!iso) return "-";
-  const d = new Date(iso);
-  return Number.isNaN(d.getTime()) ? "-" : d.toLocaleDateString("en-GB");
-}
 
 function initialsOf(name: string): string {
   return (
@@ -85,6 +83,13 @@ function creditsLabel(
   member: ApiMember | null,
   kind: MembershipKind | null
 ): { value: string; tone: "normal" | "warn" } {
+  const weekly = weeklyLimitLabel(member);
+  if (weekly) {
+    return {
+      value: weekly,
+      tone: member?.weeklyBookingsRemaining === 0 ? "warn" : "normal",
+    };
+  }
   if (hasUnlimitedClasses(member)) {
     return { value: `${UNLIMITED_CLASSES_LABEL} · no credits used`, tone: "normal" };
   }
@@ -92,6 +97,8 @@ function creditsLabel(
   switch (kind) {
     case "unlimited":
       return { value: `${UNLIMITED_CLASSES_LABEL} · no credits used`, tone: "normal" };
+    case "limited":
+      return { value: "Weekly booking limit", tone: "normal" };
     case "regular":
       return { value: "Gym access · cannot book classes", tone: "normal" };
     case "credit":
@@ -128,12 +135,6 @@ export function PosCustomerPanel({
   const [showResults, setShowResults] = useState(false);
   const [registerOpen, setRegisterOpen] = useState(false);
 
-  const [detail, setDetail] = useState<ApiMember | null>(null);
-  const [plan, setPlan] = useState<MembershipPlan | null>(null);
-  const [ptPackages, setPtPackages] = useState<PtPackage[]>([]);
-  const [bookings, setBookings] = useState<ClassBooking[]>([]);
-  const [contextLoading, setContextLoading] = useState(false);
-
   const wrapperRef = useRef<HTMLDivElement>(null);
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
@@ -141,28 +142,27 @@ export function PosCustomerPanel({
   useEffect(() => {
     if (debounceRef.current) clearTimeout(debounceRef.current);
     const trimmed = query.trim();
-    if (trimmed.length < 2) {
-      setResults([]);
-      setShowResults(false);
-      setSearchError("");
-      return;
-    }
+    if (trimmed.length < 2) return;
+    let cancelled = false;
     debounceRef.current = setTimeout(async () => {
       setSearching(true);
       setSearchError("");
       try {
         const list = await searchMembers(trimmed);
+        if (cancelled) return;
         setResults(list);
         setShowResults(true);
       } catch (err) {
+        if (cancelled) return;
         setSearchError(errorMessageOf(err, "Failed to search customers"));
         setResults([]);
         setShowResults(true);
       } finally {
-        setSearching(false);
+        if (!cancelled) setSearching(false);
       }
     }, 300);
     return () => {
+      cancelled = true;
       if (debounceRef.current) clearTimeout(debounceRef.current);
     };
   }, [query]);
@@ -177,61 +177,56 @@ export function PosCustomerPanel({
     return () => document.removeEventListener("mousedown", onClickOutside);
   }, []);
 
-  const loadContext = useCallback(async (member: ApiMember) => {
-    setContextLoading(true);
-    setDetail(member);
-    setPtPackages([]);
-    setBookings([]);
-    setPlan(null);
-
+  const loadContext = useCallback(async () => {
+    void refreshKey;
+    if (!customer) return null;
     const [detailResult, packagesResult, bookingsResult] = await Promise.allSettled([
-      getMember(member.id),
+      getMember(customer.id),
       // The backend's own assignment lookup, not a client-side scan of every
       // package in the system.
-      listMemberPtPackages(member.id),
-      listMemberUpcomingBookings(member.id),
+      listMemberPtPackages(customer.id),
+      listMemberUpcomingBookings(customer.id),
     ]);
 
-    const resolved =
+    const detail =
       detailResult.status === "fulfilled" && detailResult.value
         ? detailResult.value
-        : member;
-    setDetail(resolved);
-
-    if (packagesResult.status === "fulfilled") {
-      setPtPackages(packagesResult.value.filter((p) => p.isActive !== false));
-    }
-    if (bookingsResult.status === "fulfilled") {
-      setBookings(bookingsResult.value);
-    }
+        : customer;
 
     // The plan carries the unlimited / regular flags the member record does not.
-    if (resolved.membershipPlanId) {
-      try {
-        setPlan(await getMembershipPlan(resolved.membershipPlanId));
-      } catch {
-        setPlan(null);
-      }
+    let plan: MembershipPlan | null = null;
+    if (detail.membershipPlanId) {
+      plan = await getMembershipPlan(detail.membershipPlanId).catch(() => null);
     }
 
-    setContextLoading(false);
-  }, []);
+    return {
+      detail,
+      plan,
+      ptPackages:
+        packagesResult.status === "fulfilled"
+          ? packagesResult.value.filter((p) => p.isActive !== false)
+          : [],
+      bookings: bookingsResult.status === "fulfilled" ? bookingsResult.value : [],
+    };
+  }, [customer, refreshKey]);
+  const loaded = useLoad(loadContext, "Failed to load customer data").data;
+  // The previous customer's context must never show under this one.
+  const context = loaded && loaded.detail.id === customer?.id ? loaded : null;
+  const ptPackages = context?.ptPackages ?? [];
+  const bookings = useMemo(() => context?.bookings ?? [], [context]);
 
-  useEffect(() => {
-    if (!customer) {
-      setDetail(null);
-      setPtPackages([]);
-      setBookings([]);
-      setPlan(null);
-      return;
+  function changeQuery(next: string) {
+    setQuery(next);
+    if (next.trim().length < 2) {
+      setResults([]);
+      setShowResults(false);
+      setSearching(false);
+      setSearchError("");
     }
-    void loadContext(customer);
-  }, [customer, loadContext, refreshKey]);
+  }
 
   function select(member: ApiMember) {
-    setQuery("");
-    setResults([]);
-    setShowResults(false);
+    changeQuery("");
     onSelect(member);
   }
 
@@ -245,10 +240,11 @@ export function PosCustomerPanel({
     [bookings]
   );
 
-  const m = detail ?? customer;
-  const kind = membershipKindOf(plan);
+  const m = context?.detail ?? customer;
+  const kind = membershipKindOf(context?.plan ?? null);
   const credits = creditsLabel(m, kind);
-  const expired = m?.isExpired === true;
+  const expiry = expiryLabel(m);
+  const expired = Boolean(m?.expiryDate) && m?.isExpired === true;
   const inactive = (m?.membershipStatus ?? "").toLowerCase() !== "active";
 
   return (
@@ -265,7 +261,7 @@ export function PosCustomerPanel({
             />
             <input
               value={query}
-              onChange={(e) => setQuery(e.target.value)}
+              onChange={(e) => changeQuery(e.target.value)}
               onFocus={() => query.trim().length >= 2 && setShowResults(true)}
               placeholder="Search by phone, email, name, or member code"
               className="w-full bg-sidebar border border-border text-fg pl-9 pr-9 py-2.5 rounded-lg text-sm focus:outline-none focus:border-sweat"
@@ -342,9 +338,6 @@ export function PosCustomerPanel({
           </div>
 
           <div className="mt-3 bg-sidebar rounded-lg border border-border px-3 py-2">
-            {contextLoading && !detail ? (
-              <p className="text-xs text-muted py-1">Loading customer data...</p>
-            ) : (
               <>
                 <ContextRow
                   label="Membership"
@@ -355,19 +348,24 @@ export function PosCustomerPanel({
                   }
                   tone={m?.membershipPlanName && inactive ? "warn" : "normal"}
                 />
-                {m?.expiryDate && (
+                {expiry !== "-" && (
                   <ContextRow
                     label="Expiry"
-                    value={expired ? `${formatDate(m.expiryDate)} · expired` : formatDate(m.expiryDate)}
+                    value={expired ? `${expiry} · expired` : expiry}
                     tone={expired ? "warn" : "normal"}
                   />
+                )}
+                {m?.isShareholderEligible && (
+                  <ContextRow label="Shareholder" value="May buy the Shareholder Membership" />
                 )}
                 <ContextRow label="Credits" value={credits.value} tone={credits.tone} />
                 {(m?.branchMemberships ?? []).map((b) => (
                   <ContextRow
                     key={b.id}
                     label="Also member at"
-                    value={`${branchMembershipLabel(b)} · until ${formatDate(b.expiryDate)}`}
+                    value={`${branchMembershipLabel(b)} · ${
+                      b.expiryDate ? `until ${expiryLabel(b)}` : NEVER_EXPIRES_LABEL
+                    }`}
                   />
                 ))}
                 <ContextRow
@@ -418,14 +416,13 @@ export function PosCustomerPanel({
                   ) : (
                     upcoming.map((b) => (
                       <p key={b.id} className="text-xs text-fg-soft truncate">
-                        {formatDate(b.classDate)} {b.startTime?.slice(0, 5) ?? ""} ·{" "}
+                        {formatClassDate(b.classDate)} {b.startTime?.slice(0, 5) ?? ""} ·{" "}
                         {b.className ?? "-"}
                       </p>
                     ))
                   )}
                 </div>
               </>
-            )}
           </div>
         </div>
       )}

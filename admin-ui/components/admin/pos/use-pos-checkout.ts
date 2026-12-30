@@ -22,6 +22,7 @@ import { PaymentStatus, paymentStatusMeta } from "@/components/admin/payments/pa
 import { listMemberDropInPasses } from "@/lib/api/drop-in-passes";
 import { cartSubtotal, payableItems, type CartItem } from "@/lib/pos/cart";
 import { getMember, memberDisplayName, type ApiMember } from "@/lib/api/members";
+import { isShareholderType } from "@/lib/membership-display";
 import { newOrderRef, stampOrderRef } from "@/lib/pos/order-ref";
 
 /**
@@ -200,6 +201,20 @@ export function usePosCheckout(
   /** Indexes already advanced past, so a poll tick and a manual refresh cannot
    *  both push the queue forward and create a duplicate next payment. */
   const advancedRef = useRef<Set<number>>(new Set());
+  /** Voucher for the Shareholder line, kept so a retry sends it again. */
+  const voucherCodeRef = useRef("");
+  /**
+   * The queue's later steps, reached through a ref because creating a payment,
+   * watching it and moving on to the next one call each other in a circle.
+   */
+  const nextRef = useRef<{
+    advanceAfterPaid: (
+      index: number,
+      selected?: PosPaymentChoice,
+      notes?: string
+    ) => Promise<void>;
+    watchPayment: (index: number, paymentId: string) => Promise<void>;
+  } | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const mountedRef = useRef(true);
   /**
@@ -302,6 +317,9 @@ export function usePosCheckout(
                   // till is open on is the fallback.
                   branchId: item.plan.branchId || branchId,
                   notes: note,
+                  ...(voucherCodeRef.current && isShareholderType(item.plan.membershipType)
+                    ? { voucherCode: voucherCodeRef.current }
+                    : {}),
                 });
 
         if (!mountedRef.current) return;
@@ -332,7 +350,7 @@ export function usePosCheckout(
 
         if (isPaid(payment.paymentStatus)) {
           updateStep(item.lineId, { status: "paid" });
-          await advanceAfterPaid(index, selected, notes);
+          await nextRef.current?.advanceAfterPaid(index, selected, notes);
           return;
         }
 
@@ -351,7 +369,7 @@ export function usePosCheckout(
         }
 
         updateStep(item.lineId, { paymentUrl: asteriPayRedirectUrl(payment.id) });
-        await watchPayment(index, payment.id);
+        await nextRef.current?.watchPayment(index, payment.id);
       } catch (err) {
         // Creation failed, so the POS holds no payment for this line: allow a
         // retry. A drop-in is the exception worth warning about — the backend
@@ -370,7 +388,6 @@ export function usePosCheckout(
         setPhase("blocked");
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [payables, customer, branchName, branchId, updateStep]
   );
 
@@ -411,7 +428,7 @@ export function usePosCheckout(
         const payment = result.payment;
         if (isPaid(payment.paymentStatus)) {
           updateStep(item.lineId, { status: "paid", payment, statusLabel: "Paid" });
-          await advanceAfterPaid(index);
+          await nextRef.current?.advanceAfterPaid(index);
           return;
         }
 
@@ -434,7 +451,6 @@ export function usePosCheckout(
         if (abortRef.current === controller) abortRef.current = null;
       }
     },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
     [payables, updateStep]
   );
 
@@ -531,13 +547,20 @@ export function usePosCheckout(
     [payables, choice, createPaymentForStep, verifyDropInIssued]
   );
 
+  useEffect(() => {
+    nextRef.current = { advanceAfterPaid, watchPayment };
+  }, [advanceAfterPaid, watchPayment]);
+
   /** Kick off checkout. Ignored while a checkout is already running. */
   const start = useCallback(async ({
     choice: selected,
     notes,
+    voucherCode,
   }: {
     choice: PosPaymentChoice;
     notes?: string;
+    /** Sent with the Shareholder plan only. */
+    voucherCode?: string;
   }) => {
     if (busyRef.current) return;
     if (!customer) {
@@ -551,6 +574,7 @@ export function usePosCheckout(
     busyRef.current = true;
     createdRef.current.clear();
     advancedRef.current.clear();
+    voucherCodeRef.current = voucherCode ?? "";
     orderRefRef.current = newOrderRef();
     setOrderRef(orderRefRef.current);
     setError("");

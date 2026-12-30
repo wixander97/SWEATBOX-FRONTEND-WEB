@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 import { AUTH_COOKIE_NAME } from "@/lib/auth/constants";
-import { isDataFinancePath, roleCan, toRole } from "@/lib/rbac";
+import { isDataFinancePath, isSpecialMembershipsPath, roleCan, toRole } from "@/lib/rbac";
 
 function parseJwt(token: string): Record<string, unknown> | null {
   try {
@@ -65,14 +65,19 @@ export async function middleware(req: NextRequest) {
   }
 
   /*
-   * Data & Finance by URL. The API refuses the calls and the page guard shows
-   * Access Denied; redirecting here means the page is never served at all to a
-   * role outside `dataFinance.view` (Admin). A token without a readable role is
+   * Data & Finance and Special Memberships by URL. The API refuses the calls
+   * and the page guard shows Access Denied; redirecting here means the page is never served at all to a
+   * role without the section's permission. A token without a readable role is
    * left to those two layers rather than locked out here.
    */
-  if (isAdminPath && isDataFinancePath(pathname)) {
+  const requiredPermission = isDataFinancePath(pathname)
+    ? "dataFinance.view"
+    : isSpecialMembershipsPath(pathname)
+      ? "specialMembership.manage"
+      : null;
+  if (isAdminPath && requiredPermission) {
     const role = roleFromToken((validToken ? token : headerToken) ?? "");
-    if (role && !roleCan(toRole(role), "dataFinance.view")) {
+    if (role && !roleCan(toRole(role), requiredPermission)) {
       return NextResponse.redirect(new URL("/admin/dashboard", req.url));
     }
   }

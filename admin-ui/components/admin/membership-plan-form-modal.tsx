@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { useMemo, useState, type FormEvent } from "react";
 import { Modal, SecondaryButton, SubmitButton } from "@/components/ui/modal";
 import {
   Field,
@@ -19,6 +19,13 @@ import {
   toTimeInput,
 } from "@/lib/format";
 import type { Branch } from "@/lib/branches";
+import {
+  FOUNDER_PLAN_FIELDS,
+  isFounderType,
+  isShareholderType,
+  planPriceProblem,
+  planValidityProblem,
+} from "@/lib/membership-display";
 import {
   MEMBERSHIP_TYPES,
   WEEKDAYS,
@@ -40,6 +47,7 @@ import {
  */
 
 type Props = {
+  /** Give the modal a new `key` per opening; the form reads `plan` on mount. */
   open: boolean;
   onClose: () => void;
   plan?: MembershipPlan | null;
@@ -135,7 +143,9 @@ const TYPE_DEFAULTS: Record<
       FormState,
       | "allowsClassAccess"
       | "allowsOpenGymAccess"
+      | "allowMultiBranchAccess"
       | "expiresAtEndOfDay"
+      | "price"
       | "validityDays"
       | "credits"
       | "isUnlimitedClasses"
@@ -205,6 +215,39 @@ const TYPE_DEFAULTS: Record<
     lastSessionStartTime: "10:00",
     memberDiscountPercent: "0",
   },
+  Shareholder: {
+    price: "3600000",
+    allowsClassAccess: true,
+    allowsOpenGymAccess: true,
+    allowMultiBranchAccess: true,
+    isUnlimitedClasses: true,
+    expiresAtEndOfDay: false,
+    // The backend counts whole months for this type: 180 days is 6 months.
+    validityDays: "180",
+    memberDiscountPercent: "0",
+  },
+};
+
+/** What the backend forces on a Founder plan, whatever the form says. */
+const FOUNDER_FORM: Partial<FormState> = {
+  price: String(FOUNDER_PLAN_FIELDS.price),
+  registrationFee: String(FOUNDER_PLAN_FIELDS.registrationFee),
+  credits: String(FOUNDER_PLAN_FIELDS.credits),
+  validityDays: String(FOUNDER_PLAN_FIELDS.validityDays),
+  isUnlimitedClasses: FOUNDER_PLAN_FIELDS.isUnlimitedClasses,
+  allowMultiBranchAccess: FOUNDER_PLAN_FIELDS.allowMultiBranchAccess,
+  allowsClassAccess: FOUNDER_PLAN_FIELDS.allowsClassAccess,
+  allowsOpenGymAccess: FOUNDER_PLAN_FIELDS.allowsOpenGymAccess,
+  expiresAtEndOfDay: FOUNDER_PLAN_FIELDS.expiresAtEndOfDay,
+  isAvailableForSale: FOUNDER_PLAN_FIELDS.isAvailableForSale,
+  memberDiscountPercent: String(FOUNDER_PLAN_FIELDS.memberDiscountPercent),
+  isPopular: false,
+  accessDays: [],
+  accessStartTime: "",
+  accessEndTime: "",
+  lastSessionStartTime: "",
+  salesStartDate: "",
+  salesEndDate: "",
 };
 
 export function MembershipPlanFormModal({
@@ -219,13 +262,6 @@ export function MembershipPlanFormModal({
   const [error, setError] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  useEffect(() => {
-    if (!open) return;
-    setForm(initialState(plan));
-    setError(null);
-    setFieldErrors({});
-  }, [open, plan]);
-
   function set<K extends keyof FormState>(key: K, value: FormState[K]) {
     setForm((prev) => ({ ...prev, [key]: value }));
   }
@@ -233,6 +269,8 @@ export function MembershipPlanFormModal({
   function chooseType(membershipType: string) {
     setForm((prev) => {
       const next = { ...prev, membershipType };
+      // Not a starting point like the rest: these fields are fixed.
+      if (isFounderType(membershipType)) return { ...next, ...FOUNDER_FORM };
       // Only a new plan is pre-filled; rewriting a live plan's access window
       // from a dropdown would be a surprising way to change who can get in.
       if (plan) return next;
@@ -250,6 +288,8 @@ export function MembershipPlanFormModal({
     }));
   }
 
+  /** Founder's price, validity and access are fixed by the backend. */
+  const isFounder = isFounderType(form.membershipType);
   const discountEligible = isDiscountEligibleType(form.membershipType);
 
   const discountPreview = useMemo(() => {
@@ -269,11 +309,8 @@ export function MembershipPlanFormModal({
     if (!form.branchId) errors.branchId = "Branch is required.";
 
     const price = Number(form.price);
-    if (!form.price.trim() || Number.isNaN(price) || price <= 0) {
-      errors.price = "Price must be greater than 0.";
-    } else if (!Number.isInteger(price)) {
-      errors.price = "Price must be a whole number.";
-    }
+    const priceProblem = planPriceProblem(form.membershipType, form.price);
+    if (priceProblem) errors.price = priceProblem;
 
     const registrationFee = Number(form.registrationFee);
     if (
@@ -287,15 +324,8 @@ export function MembershipPlanFormModal({
     }
 
     const validityDays = Number(form.validityDays);
-    if (
-      !form.validityDays.trim() ||
-      Number.isNaN(validityDays) ||
-      validityDays <= 0
-    ) {
-      errors.validityDays = "Validity days must be greater than 0.";
-    } else if (!Number.isInteger(validityDays)) {
-      errors.validityDays = "Validity days must be a whole number.";
-    }
+    const validityProblem = planValidityProblem(form.membershipType, form.validityDays);
+    if (validityProblem) errors.validityDays = validityProblem;
 
     const discount = Number(form.memberDiscountPercent);
     if (Number.isNaN(discount) || discount < 0 || discount > 100) {
@@ -429,6 +459,19 @@ export function MembershipPlanFormModal({
             </Field>
           </div>
 
+          {isFounder ? (
+            <InfoNote>
+              A Founder Membership is free, unlimited, never expires and works at every
+              club. These fields are fixed. It is never sold: assign it under Special
+              Memberships.
+            </InfoNote>
+          ) : isShareholderType(form.membershipType) ? (
+            <InfoNote>
+              Only customers marked as shareholders under Special Memberships can see and
+              buy this plan.
+            </InfoNote>
+          ) : null}
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <Field
               label="Branch"
@@ -494,8 +537,9 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-price"
+                disabled={isFounder}
                 type="number"
-                min={1}
+                min={isFounder ? 0 : 1}
                 step={1}
                 inputMode="numeric"
                 className={inputClass(Boolean(fieldErrors.price))}
@@ -512,6 +556,7 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-regfee"
+                disabled={isFounder}
                 type="number"
                 min={0}
                 step={1}
@@ -529,6 +574,7 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-credits"
+                disabled={isFounder}
                 type="number"
                 step={1}
                 min={0}
@@ -544,12 +590,14 @@ export function MembershipPlanFormModal({
               htmlFor="pf-validity"
               required
               error={fieldErrors.validityDays}
+              hint={isFounder ? "Never expires." : undefined}
             >
               <input
                 id="pf-validity"
+                disabled={isFounder}
                 type="number"
                 step={1}
-                min={1}
+                min={isFounder ? 0 : 1}
                 inputMode="numeric"
                 className={inputClass(Boolean(fieldErrors.validityDays))}
                 value={form.validityDays}
@@ -561,6 +609,7 @@ export function MembershipPlanFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <ToggleRow
               id="pf-unlimited"
+              disabled={isFounder}
               label="Unlimited classes"
               description="Attend without spending credits."
               checked={form.isUnlimitedClasses}
@@ -568,6 +617,7 @@ export function MembershipPlanFormModal({
             />
             <ToggleRow
               id="pf-endofday"
+              disabled={isFounder}
               label="Expires at end of day"
               description="Ends at midnight of the start day rather than after whole days. A 1 Day Pass does this."
               checked={form.expiresAtEndOfDay}
@@ -603,6 +653,7 @@ export function MembershipPlanFormModal({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <ToggleRow
               id="pf-class-access"
+              disabled={isFounder}
               label="Allows class access"
               description="Open Gym plans turn this off."
               checked={form.allowsClassAccess}
@@ -610,12 +661,14 @@ export function MembershipPlanFormModal({
             />
             <ToggleRow
               id="pf-gym-access"
+              disabled={isFounder}
               label="Allows open gym access"
               checked={form.allowsOpenGymAccess}
               onChange={(v) => set("allowsOpenGymAccess", v)}
             />
             <ToggleRow
               id="pf-multibranch"
+              disabled={isFounder}
               label="Multi-branch access"
               description="Usable at more than the branch it was bought at."
               checked={form.allowMultiBranchAccess}
@@ -623,6 +676,7 @@ export function MembershipPlanFormModal({
             />
             <ToggleRow
               id="pf-popular"
+              disabled={isFounder}
               label="Highlight as popular"
               checked={form.isPopular}
               onChange={(v) => set("isPopular", v)}
@@ -639,6 +693,7 @@ export function MembershipPlanFormModal({
                     key={day.value}
                     type="button"
                     onClick={() => toggleDay(day.value)}
+                    disabled={isFounder}
                     aria-pressed={active}
                     className={`px-3 py-2 rounded-lg text-xs font-bold border transition ${
                       active
@@ -662,6 +717,7 @@ export function MembershipPlanFormModal({
             <Field label="Access Start Time" htmlFor="pf-access-start">
               <input
                 id="pf-access-start"
+                disabled={isFounder}
                 type="time"
                 className={inputClass()}
                 value={form.accessStartTime}
@@ -675,6 +731,7 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-access-end"
+                disabled={isFounder}
                 type="time"
                 className={inputClass(Boolean(fieldErrors.accessEndTime))}
                 value={form.accessEndTime}
@@ -689,6 +746,7 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-last-session"
+                disabled={isFounder}
                 type="time"
                 className={inputClass(Boolean(fieldErrors.lastSessionStartTime))}
                 value={form.lastSessionStartTime}
@@ -723,6 +781,7 @@ export function MembershipPlanFormModal({
             <Field label="Sales Start Date" htmlFor="pf-sales-start">
               <input
                 id="pf-sales-start"
+                disabled={isFounder}
                 type="date"
                 className={inputClass()}
                 value={form.salesStartDate}
@@ -736,6 +795,7 @@ export function MembershipPlanFormModal({
             >
               <input
                 id="pf-sales-end"
+                disabled={isFounder}
                 type="date"
                 className={inputClass(Boolean(fieldErrors.salesEndDate))}
                 value={form.salesEndDate}
@@ -754,6 +814,7 @@ export function MembershipPlanFormModal({
             />
             <ToggleRow
               id="pf-forsale"
+              disabled={isFounder}
               label="Available for sale"
               description="Independent of Active — a closed promo stays active for its holders."
               checked={form.isAvailableForSale}

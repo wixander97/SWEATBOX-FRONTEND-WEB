@@ -23,6 +23,8 @@ export type ApiClass = {
   roomName?: string | null;
   description?: string | null;
   classType?: string | null;
+  /** Absent on an older API; see `isOpenGymClass`. */
+  isOpenGym?: boolean;
   difficultyLevel?: string | null;
   isActive: boolean;
   isCancelled?: boolean;
@@ -42,12 +44,6 @@ export type ApiClass = {
   workoutStatus?: string | null;
 };
 
-export type ApiCoach = {
-  id: string;
-  fullName?: string | null;
-  name?: string | null;
-};
-
 export type ClassFormValues = {
   className: string;
   coachId: string;
@@ -64,18 +60,6 @@ export type ClassFormValues = {
   isActive: boolean;
   assistantCoaches?: AssistantCoachAssignment[];
   coachRateTierId?: string | null;
-};
-
-export type PagedResponse<T> = {
-  items?: T[];
-  data?: T[];
-  totalCount?: number;
-  totalItems?: number;
-  total?: number;
-  totalPages?: number;
-  pageCount?: number;
-  pageSize?: number;
-  message?: string;
 };
 
 export function classToFormValues(c: ApiClass): Partial<ClassFormValues> {

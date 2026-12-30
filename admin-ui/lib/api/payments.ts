@@ -99,6 +99,8 @@ export type CreatePaymentRequest = {
   paymentProvider: PaymentProvider;
   branchId?: string;
   notes?: string;
+  /** Shareholder plan only; the voucher is reserved by this invoice. */
+  voucherCode?: string;
 };
 
 /**

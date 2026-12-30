@@ -40,6 +40,7 @@ const mainNav: NavItem[] = [
 
 const dataNav: NavItem[] = [
   { href: adminPaths.membershipPlans, label: "Membership Plans", icon: "fa-ticket-alt", id: "membership-plans" },
+  { href: adminPaths.specialMemberships, label: "Special Memberships", icon: "fa-crown", id: "special-memberships" },
   { href: adminPaths.invoices, label: "Payments & Invoices", icon: "fa-receipt", id: "invoices" },
   { href: adminPaths.payments, label: "Payments", icon: "fa-credit-card", id: "payments" },
   { href: adminPaths.paymentMethods, label: "Payment Method", icon: "fa-wallet", id: "payment-methods" },
@@ -121,6 +122,7 @@ export function AdminSidebar({
     if (!isSuperadmin && (item.id === "payments" || item.id === "payment-methods")) {
       return false;
     }
+    if (item.id === "special-memberships") return can("specialMembership.manage");
     if (item.id === "invoices") return can("payment.read");
     if (item.id === "payroll") return can("finance.read");
     return true;

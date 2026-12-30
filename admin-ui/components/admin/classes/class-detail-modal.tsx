@@ -18,6 +18,13 @@ import {
   sessionActivationBlocker,
   type ClassBooking,
 } from "@/lib/api/classes";
+import { ClassKindBadges, ClassStatusBadge } from "@/components/admin/classes/class-badges";
+import {
+  formatClassDate,
+  formatTimeRange,
+  isClosedClass,
+  weekdayName,
+} from "@/lib/classes/schedule";
 import { ConfirmDialog } from "@/components/ui/modal";
 import { FormError } from "@/components/ui/field";
 import { useRole } from "@/contexts/role-context";
@@ -32,6 +39,11 @@ type Props = {
   onChanged?: () => void;
   /** Opens the create form as a copy of this class, when the viewer may write. */
   onDuplicate?: (cls: ApiClass) => void;
+  /** Each is absent when the viewer may not do it. */
+  onEdit?: (cls: ApiClass) => void;
+  onCancelClass?: (cls: ApiClass) => void;
+  onDelete?: (cls: ApiClass) => void;
+  onManageWorkout?: (cls: ApiClass) => void;
 };
 
 function fmtDuration(minutes: number | null): string | null {
@@ -39,19 +51,6 @@ function fmtDuration(minutes: number | null): string | null {
   const h = Math.floor(minutes / 60);
   const m = minutes % 60;
   return [h ? `${h} hr` : "", m ? `${m} mins` : ""].filter(Boolean).join(" ");
-}
-
-function statusBadge(c: ApiClass): { label: string; class: string } {
-  if (c.isCancelled === true) {
-    return { label: "Cancelled", class: "bg-red-500/10 text-danger border-red-500/30" };
-  }
-  if (c.isCompleted === true) {
-    return { label: "Completed", class: "bg-gray-500/10 text-fg-soft border-gray-500/30" };
-  }
-  if (c.isActive === false) {
-    return { label: "Inactive", class: "bg-gray-500/10 text-fg-soft border-gray-500/30" };
-  }
-  return { label: "Active", class: "bg-green-500/10 text-success border-green-500/30" };
 }
 
 function yesNo(v: boolean | undefined | null): string {
@@ -174,7 +173,16 @@ function IdRow({ label, value }: { label: string; value: string | null | undefin
   );
 }
 
-export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props) {
+export function ClassDetailModal({
+  cls,
+  onClose,
+  onChanged,
+  onDuplicate,
+  onEdit,
+  onCancelClass,
+  onDelete,
+  onManageWorkout,
+}: Props) {
   const { can } = useRole();
   /** What the confirm dialog is asking about: one booking, or the whole class. */
   const [confirming, setConfirming] = useState<ClassBooking | "finish" | null>(null);
@@ -195,8 +203,11 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
   const [attendanceError, setAttendanceError] = useState("");
   const [walkInOpen, setWalkInOpen] = useState(false);
   const [walkInQuery, setWalkInQuery] = useState("");
-  const [walkInResults, setWalkInResults] = useState<ApiMember[]>([]);
-  const [walkInSearching, setWalkInSearching] = useState(false);
+  /** Kept with the search it answers, so results never outlive their query. */
+  const [walkInFound, setWalkInFound] = useState<{ query: string; members: ApiMember[] }>({
+    query: "",
+    members: [],
+  });
   const [bulkRunning, setBulkRunning] = useState(false);
   const [activating, setActivating] = useState(false);
   const [activateError, setActivateError] = useState("");
@@ -247,38 +258,31 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
     };
   }, [cls.id, reloadKey]);
 
+  const walkInKeyword = walkInOpen ? walkInQuery.trim() : "";
+  const walkInSearching = walkInKeyword.length >= 2 && walkInFound.query !== walkInKeyword;
+  const walkInResults = walkInFound.query === walkInKeyword ? walkInFound.members : [];
+
   useEffect(() => {
-    const keyword = walkInQuery.trim();
-    if (!walkInOpen || keyword.length < 2) {
-      setWalkInResults([]);
-      return;
-    }
+    if (walkInKeyword.length < 2) return;
     let cancelled = false;
-    setWalkInSearching(true);
     const timer = setTimeout(() => {
-      searchMembers(keyword)
+      searchMembers(walkInKeyword)
+        .catch(() => [] as ApiMember[])
         .then((list) => {
-          if (!cancelled) setWalkInResults(list.slice(0, 6));
-        })
-        .catch(() => {
-          if (!cancelled) setWalkInResults([]);
-        })
-        .finally(() => {
-          if (!cancelled) setWalkInSearching(false);
+          if (!cancelled) {
+            setWalkInFound({ query: walkInKeyword, members: list.slice(0, 6) });
+          }
         });
     }, 400);
     return () => {
       cancelled = true;
       clearTimeout(timer);
     };
-  }, [walkInQuery, walkInOpen]);
+  }, [walkInKeyword]);
 
   const c: ApiClass = detail ?? cls;
-  const badge = statusBadge(c);
   const enrolled =
     c.bookedCount ?? Math.max(0, c.capacity - (c.remainingSlots ?? c.capacity));
-  const fmtDate = (iso?: string | null) =>
-    iso ? new Date(iso).toLocaleDateString("en-GB") : null;
   const fmtDateTime = (iso?: string | null) =>
     iso ? new Date(iso).toLocaleString("en-GB") : null;
 
@@ -385,7 +389,6 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
       if (result.success) {
         setAttendanceMessage(`${label}: ${result.message}`);
         setWalkInQuery("");
-        setWalkInResults([]);
         setReloadKey((v) => v + 1);
       } else {
         setAttendanceError(`${label}: ${result.message}`);
@@ -447,6 +450,19 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
     }
   }
 
+  const closed = isClosedClass(c);
+  const actions = [
+    { label: "Edit", icon: "fa-edit", run: closed ? undefined : onEdit },
+    { label: "Duplicate", icon: "fa-copy", run: onDuplicate },
+    {
+      label: c.workoutId ? "Edit Workout" : "Add Workout",
+      icon: "fa-dumbbell",
+      run: onManageWorkout,
+    },
+    { label: "Cancel Class", icon: "fa-ban", run: closed ? undefined : onCancelClass },
+    { label: "Delete", icon: "fa-trash", run: onDelete, danger: true },
+  ].flatMap(({ run, ...action }) => (run ? [{ ...action, run }] : []));
+
   const isBooked = (b: ClassBooking) =>
     !b.isCancelled && (b.bookingStatus ?? "booked").toLowerCase() === "booked";
   const notCheckedIn = attendees.filter(isBooked).length;
@@ -468,19 +484,16 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
                 Class Schedule Detail
               </p>
               <p className="text-base font-bold text-fg truncate">{c.className}</p>
-              {c.seriesId && (
-                <span className="mt-1 inline-flex items-center gap-1 px-1.5 py-0.5 rounded text-[10px] font-semibold bg-sweat/10 text-accent-ink border border-sweat/30">
-                  <i className="fas fa-repeat" aria-hidden />
-                  Repeats
-                </span>
-              )}
+              <p className="text-xs text-muted">
+                {weekdayName(c.classDate)} {formatClassDate(c.classDate)} ·{" "}
+                {formatTimeRange(c.startTime, c.endTime)}
+              </p>
+              <div className="mt-1 flex flex-wrap gap-1">
+                <ClassKindBadges cls={c} />
+              </div>
             </div>
             <div className="flex items-center gap-3 shrink-0">
-              <span
-                className={`inline-flex items-center px-3 py-1 rounded-full text-xs font-bold border ${badge.class}`}
-              >
-                {badge.label}
-              </span>
+<ClassStatusBadge cls={c} />
               <button
                 type="button"
                 onClick={onClose}
@@ -517,7 +530,10 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
               {/* Schedule */}
               <SectionHeader icon="fas fa-calendar-alt" label="Schedule" />
               <div className="bg-sidebar rounded-lg border border-border px-3 py-1">
-                <Row label="Class Date" value={fmtDate(c.classDate)} />
+                <Row
+                  label="Class Date"
+                  value={`${weekdayName(c.classDate)}, ${formatClassDate(c.classDate)}`}
+                />
                 <Row label="Start Time" value={c.startTime?.slice(0, 5) ?? null} />
                 <Row label="End Time" value={c.endTime?.slice(0, 5) ?? null} />
                 <Row label="Duration" value={fmtDuration(classDurationMinutes(c))} />
@@ -798,7 +814,6 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
                             onClick={() => {
                               setWalkInOpen(false);
                               setWalkInQuery("");
-                              setWalkInResults([]);
                             }}
                             className="text-muted hover:text-fg text-xs"
                           >
@@ -910,15 +925,20 @@ export function ClassDetailModal({ cls, onClose, onChanged, onDuplicate }: Props
 
         {/* Footer */}
         <div className="p-5 sm:p-6 pt-0 flex flex-col gap-2">
-          {onDuplicate && (
-            <button
-              type="button"
-              onClick={() => onDuplicate(c)}
-              className="w-full bg-sidebar border border-border text-fg px-4 py-2.5 rounded-lg font-semibold hover:bg-fg/5 transition text-sm"
-            >
-              <i className="fas fa-copy mr-2" aria-hidden />
-              Duplicate
-            </button>
+          {actions.length > 0 && (
+            <div className="grid grid-cols-2 gap-2">
+              {actions.map(({ label, icon, run, danger }) => (
+                <button
+                  key={label}
+                  type="button"
+                  onClick={() => run(c)}
+                  className={`bg-sidebar border border-border px-3 py-2.5 rounded-lg font-semibold hover:bg-fg/5 transition text-sm ${danger ? "text-danger" : "text-fg"}`}
+                >
+                  <i className={`fas ${icon} mr-2`} aria-hidden />
+                  {label}
+                </button>
+              ))}
+            </div>
           )}
           <button
             type="button"

@@ -1,4 +1,5 @@
-import { ApiError, apiGet, apiPatch, apiPost, apiPut, toList, type PagedResponse, type RequestOptions } from "./http";
+import { readPage, type PageInfo } from "./client";
+import { ApiError, apiDelete, apiGet, apiPatch, apiPost, apiPut, toList, type PagedResponse, type RequestOptions } from "./http";
 import type {
   AssistantCoachAssignment,
   AssistantCoachSelection,
@@ -40,10 +41,29 @@ export type ClassSchedulePayload = {
   coachRateTierId?: string | null;
 };
 
-export async function listClassSchedules(options?: RequestOptions): Promise<ApiClass[]> {
+/** One page of the class list; build `query` with `classListQuery`. */
+export async function listClassSchedulesPage(
+  query: string,
+  pageSize: number
+): Promise<PageInfo<ApiClass>> {
   const payload = await apiGet<ApiClass[] | PagedResponse<ApiClass>>(
-    "/api/v1/class-schedules",
-    { errorMessage: "Failed to load class schedules", ...options }
+    `/api/v1/class-schedules/paged?${query}`,
+    { errorMessage: "Failed to load class schedules" }
+  );
+  return readPage(payload, pageSize);
+}
+
+/** Every class between two inclusive `YYYY-MM-DD` dates. */
+export async function listClassSchedulesInRange(
+  range: { start: string; end: string },
+  filters: { branchId?: string; coachId?: string } = {}
+): Promise<ApiClass[]> {
+  const query = new URLSearchParams({ startDate: range.start, endDate: range.end });
+  if (filters.branchId) query.set("branchId", filters.branchId);
+  if (filters.coachId) query.set("coachId", filters.coachId);
+  const payload = await apiGet<ApiClass[] | PagedResponse<ApiClass>>(
+    `/api/v1/class-schedules/date-range?${query}`,
+    { errorMessage: "Failed to load class schedules" }
   );
   return toList(payload);
 }
@@ -82,6 +102,53 @@ export function createClassSchedule(
   return apiPost<ApiClass>("/api/v1/class-schedules", body, {
     errorMessage: "Failed to create class",
     ...options,
+  });
+}
+
+/** Edit ONE class; the rest of its series is untouched. */
+export function updateClassSchedule(id: string, body: ClassSchedulePayload): Promise<unknown> {
+  return apiPut(`/api/v1/class-schedules/${encodeURIComponent(id)}`, body, {
+    errorMessage: "Failed to update class",
+  });
+}
+
+/** What a cancellation gave back; the counts are absent on an older API. */
+export type CancelClassResult = {
+  message?: string;
+  bookingsCancelled?: number;
+  creditsRestored?: number;
+  dropInVisitsRestored?: number;
+};
+
+/** Cancel ONE class, never its series. The body is the bare reason string. */
+export function cancelClassSchedule(id: string, reason: string): Promise<CancelClassResult> {
+  return apiPatch<CancelClassResult>(
+    `/api/v1/class-schedules/${encodeURIComponent(id)}/cancel`,
+    reason,
+    { errorMessage: "Failed to cancel class" }
+  );
+}
+
+export type CancelDayResult = CancelClassResult & {
+  classesCancelled: number;
+  skipped?: Array<{ id: string; className: string; reason: string }>;
+};
+
+/** Gym holiday: cancel every class on `date`, at one branch or all of them. */
+export function cancelClassDay(body: {
+  date: string;
+  branchId?: string;
+  reason: string;
+}): Promise<CancelDayResult> {
+  return apiPost<CancelDayResult>("/api/v1/class-schedules/cancel-day", body, {
+    errorMessage: "Failed to cancel the classes",
+  });
+}
+
+/** Refused with 400 once the class has any booking or attendance history. */
+export function deleteClassSchedule(id: string): Promise<unknown> {
+  return apiDelete(`/api/v1/class-schedules/${encodeURIComponent(id)}`, {
+    errorMessage: "Failed to delete class",
   });
 }
 
@@ -187,6 +254,58 @@ export function endClassSeries(seriesId: string, lastDate: string): Promise<Clas
     { lastDate },
     { errorMessage: "Failed to end recurring class" }
   );
+}
+
+/** Pause a series (removes its unbooked future classes) or resume it. */
+export function setClassSeriesActive(
+  seriesId: string,
+  isActive: boolean
+): Promise<ClassSeriesResult> {
+  return apiPatch<ClassSeriesResult>(
+    `/api/v1/class-schedules/series/${encodeURIComponent(seriesId)}/active`,
+    { isActive },
+    { errorMessage: "Failed to update recurring class" }
+  );
+}
+
+/** Remove a series and its unbooked future classes; past and booked ones stay. */
+export function deleteClassSeries(seriesId: string): Promise<ClassSeriesResult> {
+  return apiDelete<ClassSeriesResult>(
+    `/api/v1/class-schedules/series/${encodeURIComponent(seriesId)}`,
+    { errorMessage: "Failed to remove recurring class" }
+  );
+}
+
+/** Open Gym time slots; each one is its own recurring series. */
+export async function listOpenGymSeries(branchId?: string): Promise<ClassSeries[]> {
+  const query = branchId ? `?${new URLSearchParams({ branchId })}` : "";
+  const payload = await apiGet<ClassSeries[] | PagedResponse<ClassSeries>>(
+    `/api/v1/class-schedules/open-gym${query}`,
+    { errorMessage: "Failed to load Open Gym slots" }
+  );
+  return toList(payload);
+}
+
+export type CreateOpenGymRequest = {
+  name: string;
+  branchId: string;
+  coachId: string;
+  roomName: string;
+  description: string;
+  beginDate: string;
+  daysOfWeek: number[];
+  noEndDate: boolean;
+  until?: string;
+  slots: Array<{ startTime: string; endTime: string; capacity: number }>;
+};
+
+/** All slots are created or none. */
+export function createOpenGymSlots(
+  body: CreateOpenGymRequest
+): Promise<{ message?: string; created?: number }> {
+  return apiPost("/api/v1/class-schedules/open-gym", body, {
+    errorMessage: "Failed to create Open Gym slots",
+  });
 }
 
 export type RecurringCreateResult = {
@@ -339,6 +458,14 @@ export type ClassEntitlement = {
   /** No access at the class branch, and a drop-in would give it. */
   requiresDropInPurchase: boolean;
   message: string;
+  /** This booking costs nothing and has no weekly cap. */
+  isUnlimited?: boolean;
+  /** 0 or 1; 1 for a drop-in visit too. */
+  creditsRequired?: number;
+  remainingCredits?: number | null;
+  /** For the week of that class. */
+  weeklyBookingLimit?: number | null;
+  weeklyBookingsRemaining?: number | null;
 };
 
 export function getClassEntitlement(

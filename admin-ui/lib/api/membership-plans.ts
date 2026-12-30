@@ -23,6 +23,8 @@ export type MembershipPlan = {
    * "Limited" and so on. The backend keys its access and discount rules on it.
    */
   membershipType?: string | null;
+  /** Classes bookable per week on a Limited plan; absent when unlimited. */
+  weeklyBookingLimit?: number | null;
   /** Backend-computed: whether the plan is inside its sales window right now. */
   isOnSale?: boolean;
   isAvailableForSale?: boolean;
@@ -97,12 +99,16 @@ export function getMembershipPlan(
   );
 }
 
-/** How a plan grants class access — the three shapes the backend distinguishes. */
-export type MembershipKind = "unlimited" | "regular" | "credit";
+/**
+ * How a plan grants class access. "limited" is capped per week; its classes
+ * cost no credits when the plan carries the unlimited flag.
+ */
+export type MembershipKind = "unlimited" | "limited" | "regular" | "credit";
 
 export function membershipKindOf(plan: MembershipPlan | null): MembershipKind | null {
   if (!plan) return null;
   if ((plan.planCategory ?? "").toLowerCase() === "regular") return "regular";
+  if ((plan.membershipType ?? "").toLowerCase() === "limited") return "limited";
   if (plan.isUnlimitedClasses) return "unlimited";
   return "credit";
 }

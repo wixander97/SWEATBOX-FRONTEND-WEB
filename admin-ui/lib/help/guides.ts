@@ -172,6 +172,8 @@ export const helpGuides: HelpGuide[] = [
           "Open Memberships.",
           "Read the Status column for the membership state.",
           "Read the Credits and Drop In Credit columns for the remaining balance.",
+          "Read the date under the plan name. Never expires means the membership has no end date.",
+          "A Limited plan shows its bookings per week instead of a credit balance.",
           "Switch to the Active Member tab to hide expired records.",
         ],
         keywords: ["status", "credits", "expired", "active", "balance", "drop in credit"],
@@ -282,9 +284,88 @@ export const helpGuides: HelpGuide[] = [
     ],
     faq: [
       {
+        question: "What is different about Founder and Shareholder plans?",
+        answer:
+          "A Founder plan is always free, unlimited, valid at every club and never expires, so those fields are fixed and it is never sold. A Shareholder plan has a price and a validity like any other, but only members on the shareholder list can see and buy it.",
+        articleRef: "special-memberships/assign-a-founder",
+      },
+      {
         question: "Why does a plan not appear in the POS?",
         answer:
           "The POS only lists active plans. Check the plan is marked Active, and that a branch is selected in the POS — the catalog is filtered per branch.",
+      },
+    ],
+  },
+
+  // -------------------------------------------------------- Special memberships
+  {
+    id: "special-memberships",
+    module: "Special Memberships",
+    title: "Special Memberships Guide",
+    path: adminPaths.specialMemberships,
+    icon: "fa-crown",
+    summary:
+      "Assign Founder Memberships, decide who may buy the Shareholder Membership, and issue shareholder vouchers. Super Admin only.",
+    steps: [
+      {
+        title: "Choose a section",
+        body: "Founders lists everyone with a free Founder Membership, Shareholders lists who may buy the Shareholder Membership, and Vouchers lists their discounts.",
+        target: t("special-memberships-tabs"),
+      },
+      {
+        title: "Assign a Founder",
+        body: "In Founders, click Assign Founder and search for the member. The membership is free, unlimited, never expires and works at every club.",
+        target: t("founder-assign"),
+      },
+      {
+        title: "Add a shareholder",
+        body: "In Shareholders, click Add Shareholder and search for the member. They can then buy the Shareholder Membership in the customer app or at the POS.",
+        target: t("shareholder-add"),
+      },
+      {
+        title: "Create a voucher",
+        body: "In Vouchers, click Create Voucher, choose the shareholder and enter the discount. The code works once, for that member only.",
+        target: t("shareholder-voucher-create"),
+      },
+    ],
+    articles: [
+      {
+        slug: "assign-a-founder",
+        title: "Assign or revoke a Founder Membership",
+        summary: "Give a member free, unlimited access with no expiry date.",
+        steps: [
+          "Open Special Memberships and choose Founders.",
+          "Click Assign Founder.",
+          "Search for the member and select them.",
+          "Choose a home club, or keep their current one, then click Assign.",
+          "To end it, click Revoke on the row and enter a reason.",
+        ],
+        keywords: ["founder", "free membership", "unlimited", "never expires", "revoke"],
+      },
+      {
+        slug: "manage-shareholders",
+        title: "Manage shareholder eligibility",
+        summary: "Decide which members can buy the Shareholder Membership.",
+        steps: [
+          "Open Special Memberships and choose Shareholders.",
+          "Click Add Shareholder, search for the member, and add a note if useful.",
+          "The member can now buy the membership in the customer app, or at the POS.",
+          "To withdraw the offer, click Remove on the row.",
+        ],
+        keywords: ["shareholder", "eligibility", "investor", "offer"],
+      },
+      {
+        slug: "create-a-shareholder-voucher",
+        title: "Create a shareholder voucher",
+        summary: "Give one shareholder a discount on the Shareholder Membership.",
+        steps: [
+          "Open Special Memberships and choose Vouchers.",
+          "Click Create Voucher and choose the shareholder.",
+          "Enter the discount and, if needed, a minimum transaction, branch and last day.",
+          "Click Create and pass the code on to the member.",
+          "Follow it in the list: Issued, Reserved by an invoice, Used, Expired or Cancelled.",
+        ],
+        keywords: ["voucher", "discount", "code", "shareholder voucher"],
       },
     ],
   },
@@ -300,13 +381,13 @@ export const helpGuides: HelpGuide[] = [
       "Create and manage class schedules, assign coaches, control capacity, and record attendance for each session.",
     steps: [
       {
-        title: "Switch between calendar and table",
-        body: "The calendar shows the week or month at a glance; the table lists every schedule with its capacity and booking count.",
+        title: "Choose List, Calendar or Open Gym",
+        body: "List shows every class in a sortable table, Calendar shows a month, week or day, and Open Gym holds the recurring gym slots. List and Calendar keep the same coach, class and location filters and the dates you were on.",
         target: t("classes-view-toggle"),
       },
       {
         title: "Add a new class",
-        body: "Click Create New Class to open the schedule form.",
+        body: "Click Create New Class to open the schedule form. In the calendar you can also click an empty day or time; the date and time are filled in for you.",
         target: t("classes-create"),
       },
       {
@@ -315,24 +396,25 @@ export const helpGuides: HelpGuide[] = [
       },
       {
         title: "Assign a coach and time",
-        body: "Select the coach, then set the class date, start time and end time.",
-      },
-      {
-        title: "Set capacity and workout",
-        body: "Set the capacity, and use the workout field to describe the session — warm up, strength, conditioning and cool down.",
+        body: "Select the coach, then set the class date, start time and duration.",
       },
       {
         title: "Repeat the class if needed",
-        body: "Use the recurrence fields to repeat the class weekly or daily until a chosen date. Each occurrence is created as its own schedule.",
+        body: "Use the recurrence fields to repeat the class weekly, every 2 weeks or daily, until a chosen date or with no end date. Each occurrence is its own class with its own bookings.",
       },
       {
-        title: "Search and filter the list",
-        body: "Filter by date or location, or search by class name, to find a schedule quickly.",
+        title: "Search, filter and sort the list",
+        body: "Search by text, or filter by date range, coach, class and location. Click a column heading to sort every matching class, and click it again to reverse the order.",
         target: 'input[placeholder="Search class schedules..."]',
       },
       {
         title: "Manage a class",
-        body: "Row actions open the class detail, edit it, cancel it, or delete it. Class detail is also where you activate the session and mark members present.",
+        body: "Use the row actions in the list, or click a class in the calendar, to view, edit, duplicate, cancel or delete it. The detail is also where you activate the session and mark members present.",
+      },
+      {
+        title: "Close the gym for a day",
+        body: "Admins can use Cancel a Day to cancel every class on one date, at one branch or all of them.",
+        target: t("classes-cancel-day"),
       },
     ],
     articles: [
@@ -345,10 +427,9 @@ export const helpGuides: HelpGuide[] = [
           "Click Create New Class.",
           "Enter the class name and select a branch.",
           "Select the coach.",
-          "Set the class date, start time and end time.",
+          "Set the class date, start time and duration.",
           "Set the capacity.",
-          "Add the workout details if you want them shown on the class.",
-          "Click Save.",
+          "Click Create Schedule.",
         ],
         keywords: ["new class", "schedule class", "add class", "create class", "session"],
       },
@@ -361,36 +442,76 @@ export const helpGuides: HelpGuide[] = [
           "Fill in the class details as usual.",
           "In the recurrence section, choose the repeat pattern.",
           "For a weekly pattern, select the days of the week.",
-          "Set the Repeat until date.",
-          "Review the preview of generated dates, then click Save.",
+          "Set the last date, or choose No end date.",
+          "Click Create Schedule.",
         ],
         keywords: ["recurring", "repeat", "weekly", "series", "every week"],
       },
       {
         slug: "edit-a-class",
         title: "Edit a class",
-        summary: "Change the time, coach or capacity of an existing schedule.",
+        summary: "Change the date, time, coach, location or capacity of a class.",
         steps: [
           "Open Class Schedule.",
-          "Find the class in the table or calendar.",
-          "Click the Edit action on the row.",
+          "Click Edit on the row, or click the class in the calendar and then Edit.",
+          "If the class repeats, choose This class only or This and future classes.",
+          "For future classes, check the Effective From date. It cannot be in the past, and past classes never change.",
           "Update the fields you need to change.",
-          "Click Save.",
+          "Click Save Changes, or Save This & Future Classes.",
         ],
-        keywords: ["change class", "reschedule", "update class", "move class"],
+        keywords: ["change class", "reschedule", "update class", "move class", "recurring", "future classes"],
       },
       {
         slug: "cancel-a-class",
         title: "Cancel a class",
-        summary: "Mark a scheduled class as cancelled.",
+        summary: "Call off one class, keep its bookings as history and return the credits.",
         steps: [
           "Open Class Schedule.",
-          "Find the class you want to cancel.",
-          "Click the Cancel Class action on the row.",
-          "Confirm the cancellation.",
-          "The class shows as cancelled and attendance is closed for it.",
+          "Click Cancel Class on the row, or in the class detail from the calendar.",
+          "Enter the reason. Members who booked see it.",
+          "Click Cancel this class. Only this date is cancelled, even when the class repeats.",
+          "Read the result: it shows how many bookings were cancelled and credits returned.",
         ],
-        keywords: ["cancel", "call off", "cancelled class"],
+        keywords: ["cancel", "call off", "cancelled class", "refund credits", "reason"],
+      },
+      {
+        slug: "cancel-a-day",
+        title: "Cancel all classes on a day",
+        summary: "Close the gym for a holiday in one step. Admin and Super Admin only.",
+        steps: [
+          "Open Class Schedule and click Cancel a Day.",
+          "Choose the date and the branch, or All branches.",
+          "Enter the reason and click Continue.",
+          "Check the number of classes, then click Yes, cancel them all.",
+          "Read the result. Classes that could not be cancelled are listed with the reason.",
+        ],
+        keywords: ["holiday", "closed", "closure", "cancel day", "public holiday"],
+      },
+      {
+        slug: "delete-a-class",
+        title: "Delete a class created by mistake",
+        summary: "Remove a class nobody has booked. Admin and Super Admin only.",
+        steps: [
+          "Open Class Schedule and click Delete on the class.",
+          "Click Delete permanently.",
+          "If the class already has bookings or attendance it cannot be deleted. Click Cancel this class instead.",
+        ],
+        keywords: ["delete", "remove class", "mistake", "wrong class"],
+      },
+      {
+        slug: "schedule-open-gym",
+        title: "Schedule Open Gym slots",
+        summary: "Set up weekly Open Gym times once, with a capacity per slot.",
+        steps: [
+          "Open Class Schedule and choose Open Gym.",
+          "Click Add Open Gym Slots.",
+          "Choose the branch, location, coach on duty and weekdays.",
+          "Add each time slot, or use Generate to fill a range such as 07:00 to 19:00 every 2 hours.",
+          "Set the begin date and, if needed, the last date.",
+          "Fix any slot marked as overlapping, then click Create.",
+          "To change one slot later, use Edit, Deactivate or Remove on it. Past and booked sessions stay.",
+        ],
+        keywords: ["open gym", "gym slots", "time slots", "overlap", "weekly slots"],
       },
       {
         slug: "manage-class-capacity",
@@ -450,6 +571,12 @@ export const helpGuides: HelpGuide[] = [
         answer:
           "Open Class Schedule, click Create New Class, then set the class name, branch, coach, date, time and capacity before saving.",
         articleRef: "class-schedule/create-a-class",
+      },
+      {
+        question: "Should I cancel or delete a class?",
+        answer:
+          "Cancel a class that will not take place: bookings stay as history and credits are returned. Delete is only for a class created by mistake that nobody has booked.",
+        articleRef: "class-schedule/cancel-a-class",
       },
       {
         question: "Why can't I activate a session?",
@@ -576,6 +703,19 @@ export const helpGuides: HelpGuide[] = [
         keywords: ["payment", "pay", "checkout", "cash", "edc", "qris", "card"],
       },
       {
+        slug: "sell-a-shareholder-membership",
+        title: "Sell a Shareholder Membership",
+        summary: "Sell the plan to an eligible shareholder, with an optional voucher.",
+        steps: [
+          "Select the customer in the POS.",
+          "Add the Shareholder plan from the Membership section. The POS refuses it when the customer is not on the shareholder list.",
+          "Click Pay.",
+          "If the customer has a voucher, enter the code and click Apply. The new total is shown before payment.",
+          "Choose a payment method and take the payment.",
+        ],
+        keywords: ["shareholder", "voucher", "discount code", "not eligible"],
+      },
+      {
         slug: "book-a-class-from-the-pos",
         title: "Book a class from the POS",
         summary: "Book a member into a class, and sell a drop in when they have no entitlement.",
@@ -583,6 +723,7 @@ export const helpGuides: HelpGuide[] = [
           "Select the customer in the POS.",
           "Find the class in the Classes section of the catalog.",
           "Click the class to open the booking dialog.",
+          "Read what the booking uses: nothing for an unlimited membership, a place in the weekly limit, one credit, or a drop-in visit.",
           "Click Book Class.",
           "If the member has no valid entitlement, choose a drop in option and take payment — the class is booked automatically once the payment is confirmed.",
         ],

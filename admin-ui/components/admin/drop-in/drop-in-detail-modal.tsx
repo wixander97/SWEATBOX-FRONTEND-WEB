@@ -8,6 +8,7 @@ import {
   type MemberDropInPass,
 } from "@/lib/api/drop-in-passes";
 import { formatClassCredits } from "@/components/admin/members/members.types";
+import { membershipExpiryLabel } from "@/lib/membership-display";
 
 /** The pass model lives with its service now; re-exported for existing callers. */
 export type { MemberDropInPass };
@@ -152,7 +153,7 @@ export function DropInDetailModal({ memberId, memberName, onClose }: Props) {
                   />
                   <InfoRow
                     label="Expiry Date"
-                    value={memberInfo?.expiryDate ? formatDate(memberInfo.expiryDate) : null}
+                    value={memberInfo ? membershipExpiryLabel(memberInfo, formatDate, "") : null}
                   />
                 </div>
               </div>

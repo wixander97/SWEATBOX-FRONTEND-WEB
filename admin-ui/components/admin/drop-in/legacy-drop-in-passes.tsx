@@ -9,19 +9,12 @@ import {
   DropInDetailModal,
   type MemberDropInPass,
 } from "./drop-in-detail-modal";
+import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { readPage } from "@/lib/api/client";
+import type { PagedResponse } from "@/lib/api/http";
 import { dropInPassStatusMeta } from "@/lib/api/drop-in-passes";
+import { membershipExpiryLabel } from "@/lib/membership-display";
 import { formatClassCredits } from "@/components/admin/members/members.types";
-
-type PagedResponse<T> = {
-  items?: T[];
-  data?: T[];
-  totalCount?: number;
-  totalItems?: number;
-  total?: number;
-  totalPages?: number;
-  pageCount?: number;
-  pageSize?: number;
-};
 
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString("en-GB", {
@@ -38,73 +31,36 @@ function formatDate(iso: string): string {
  * the Passes tab keeps working against an older deployment.
  */
 export function LegacyDropInPassesList() {
-  const [passes, setPasses] = useState<MemberDropInPass[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [error, setError] = useState("");
   const [page, setPage] = useState(1);
   const [pageSize] = useState(10);
-  const [totalItems, setTotalItems] = useState(0);
-  const [totalPages, setTotalPages] = useState(1);
   const [detailMemberId, setDetailMemberId] = useState<string | null>(null);
   const [detailMemberName, setDetailMemberName] = useState("");
   const [searchInput, setSearchInput] = useState("");
   const [search, setSearch] = useState("");
 
-  const loadPasses = useCallback(
-    async (targetPage: number, keyword: string) => {
-      setLoading(true);
-      setError("");
-      const params = new URLSearchParams({
-        page: String(targetPage),
-        pageSize: String(pageSize),
-      });
-      const trimmed = keyword.trim();
-      if (trimmed) params.set("search", trimmed);
-      try {
-        const res = await authFetch(
-          `${API_BASE_URL}/api/member-drop-in-passes?${params.toString()}`,
-          { cache: "no-store" }
-        );
-        if (redirectToLoginIfUnauthorized(res.status)) return;
-        const payload = (await res.json().catch(() => [])) as
-          | MemberDropInPass[]
-          | PagedResponse<MemberDropInPass>;
-        if (!res.ok) {
-          const msg =
-            typeof payload === "object" && !Array.isArray(payload)
-              ? (payload as { message?: string }).message
-              : "Failed to load drop-in passes";
-          setError(msg || "Failed to load drop-in passes");
-          setPasses([]);
-          setTotalItems(0);
-          setTotalPages(1);
-          return;
-        }
-        const list: MemberDropInPass[] = Array.isArray(payload)
-          ? payload
-          : (payload.items ?? payload.data ?? []);
-        const ti =
-          !Array.isArray(payload)
-            ? (payload.totalCount ?? payload.totalItems ?? payload.total ?? list.length)
-            : list.length;
-        const tp =
-          !Array.isArray(payload)
-            ? (payload.totalPages ?? payload.pageCount ?? Math.max(1, Math.ceil(ti / pageSize)))
-            : 1;
-        setPasses(list);
-        setTotalItems(ti);
-        setTotalPages(tp);
-      } catch {
-        setError("Failed to load drop-in passes");
-        setPasses([]);
-        setTotalItems(0);
-        setTotalPages(1);
-      } finally {
-        setLoading(false);
-      }
-    },
-    [pageSize]
-  );
+  const loadPasses = useCallback(async () => {
+    const params = new URLSearchParams({
+      page: String(page),
+      pageSize: String(pageSize),
+    });
+    if (search) params.set("search", search);
+    const res = await authFetch(`${API_BASE_URL}/api/member-drop-in-passes?${params}`, {
+      cache: "no-store",
+    });
+    if (redirectToLoginIfUnauthorized(res.status)) return null;
+    const payload = (await res.json().catch(() => [])) as
+      | MemberDropInPass[]
+      | PagedResponse<MemberDropInPass>;
+    if (!res.ok) {
+      const message = Array.isArray(payload) ? undefined : payload.message;
+      throw new Error(message || "Failed to load drop-in passes");
+    }
+    return readPage(payload, pageSize);
+  }, [page, pageSize, search]);
+  const { data, error, loading } = useLoad(loadPasses, "Failed to load drop-in passes");
+  const passes = data?.items ?? [];
+  const totalItems = data?.totalItems ?? 0;
+  const totalPages = data?.totalPages ?? 1;
 
   // Debounce search input: commit search + reset page to 1 together so React 18
   // batches both into a single render (single load effect run, no double-fetch).
@@ -115,10 +71,6 @@ export function LegacyDropInPassesList() {
     }, 400);
     return () => clearTimeout(timer);
   }, [searchInput]);
-
-  useEffect(() => {
-    void loadPasses(page, search);
-  }, [loadPasses, page, search]);
 
   async function exportXlsx() {
     const val = (s?: string | null) => s || "—";
@@ -150,7 +102,7 @@ export function LegacyDropInPassesList() {
       formatClassCredits(p.member, "0"),
       String(p.member?.remainingPtSessions ?? 0),
       fmtDate(p.member?.joinDate),
-      fmtDate(p.member?.expiryDate),
+      membershipExpiryLabel(p.member, formatDate, "—"),
       val(p.branch?.branchName),
       String(p.totalVisits),
       String(p.remainingVisits),
