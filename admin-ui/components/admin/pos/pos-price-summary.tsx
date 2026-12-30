@@ -9,7 +9,7 @@ type Props = {
   loading?: boolean;
 };
 
-/** Subtotal, discount and total, priced by the backend. */
+/** Original price, discount by type and amount to pay, priced by the backend. */
 export function PosPriceSummary({ summary, loading = false }: Props) {
   const rows = priceSummaryRows(summary);
 

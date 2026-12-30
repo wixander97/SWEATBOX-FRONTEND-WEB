@@ -498,7 +498,7 @@ export function PosCatalog({
                             : plan.isPtIncluded
                               ? `Includes ${plan.ptSessions ?? 0} PT sessions`
                               : isShareholderType(plan.membershipType)
-                                ? "Shareholders only"
+                                ? ["Shareholders only", plan.branchName].filter(Boolean).join(" · ")
                                 : isDiscountEligibleType(plan.membershipType)
                                 ? "Member rate applies at any branch"
                                 : plan.planCategory

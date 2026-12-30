@@ -12,6 +12,7 @@ import {
   priceSummaryRows,
   summarizeCart,
 } from "../lib/pos/pricing.ts";
+import { specialPriceRows } from "../lib/pos/special-pricing.ts";
 
 const membership = (lineId, price) => ({ lineId, kind: "membership", name: "Membership", price });
 const pt = (lineId, price) => ({ lineId, kind: "pt", name: "PT Package", price });
@@ -138,7 +139,7 @@ describe("priceSummaryRows", () => {
         m: quote({ price: 850_000, firstTransactionDiscount: 50_000 }),
       })
     );
-    assert.deepEqual(row(rows, "subtotal"), { key: "subtotal", label: "Subtotal", amount: 850_000 });
+    assert.deepEqual(row(rows, "subtotal"), { key: "subtotal", label: "Original price", amount: 850_000 });
     assert.equal(row(rows, "discount").amount, 50_000);
     assert.equal(row(rows, "discount").negative, true);
     assert.equal(row(rows, "first-transaction").amount, 50_000);
@@ -153,6 +154,49 @@ describe("priceSummaryRows", () => {
     assert.equal(row(rows, "discount").negative, false);
     assert.equal(row(rows, "first-transaction"), undefined);
     assert.equal(row(rows, "total").amount, 850_000);
+  });
+});
+
+describe("special prices at the POS", () => {
+  const product = (over) => ({
+    branchId: "b", branchName: "Kedoya", paymentCategory: 3, name: "Single Visit",
+    price: 125_000, discount: 0, finalPrice: 125_000, firstTransactionDiscount: 0,
+    isEnabled: true, ...over,
+  });
+  const coach = product({
+    discount: 62_500, finalPrice: 62_500, discountReason: "Coach privilege: 50% off",
+  });
+  const pricing = (over) => ({
+    memberId: "m", branchId: "b", categories: ["Regular Customer"], isFounder: false,
+    dropInPrices: [product()], shareholderPlan: null, privileges: [], vouchers: [], ...over,
+  });
+
+  it("names the discount type in the summary, before and after the invoice exists", () => {
+    const summary = summarizeCart([dropIn("d", 125_000)], { d: dropInLineQuote(coach) });
+    const paid = applyPayments(summary, {
+      d: { amount: 125_000, discount: 62_500, firstTransactionDiscount: 0, finalAmount: 62_500 },
+    });
+    for (const s of [summary, paid]) {
+      const rows = priceSummaryRows(s);
+      assert.equal(row(rows, "member-discount").label, "Coach privilege: 50% off");
+      assert.equal(row(rows, "subtotal").amount, 125_000);
+      assert.equal(row(rows, "discount").amount, 62_500);
+      assert.equal(row(rows, "total").amount, 62_500);
+    }
+  });
+
+  it("lists only what is cheaper, and the plan a shareholder may buy", () => {
+    assert.deepEqual(specialPriceRows(pricing()), []);
+    const rows = specialPriceRows(
+      pricing({
+        dropInPrices: [coach, product({ paymentCategory: 4, isEnabled: false, finalPrice: 1 })],
+        shareholderPlan: { id: "p", name: "Shareholder Membership", price: 3_600_000 },
+      })
+    );
+    assert.deepEqual(rows.map((r) => [r.original, r.final]), [
+      [undefined, 3_600_000],
+      [125_000, 62_500],
+    ]);
   });
 });
 

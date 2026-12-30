@@ -8,6 +8,7 @@ import {
   PaymentMethod,
   PaymentProvider,
   asteriPayRedirectUrl,
+  cancelEdcPayment,
   confirmEdcPayment,
   createDropInPayment,
   createMembershipPayment,
@@ -677,6 +678,38 @@ export function usePosCheckout(
     [steps, activeIndex, updateStep, advanceAfterPaid]
   );
 
+  /**
+   * The card was declined: close the unpaid invoice, so its voucher or staff
+   * price is free at once instead of after the invoice expires. "Try again"
+   * then opens a new one.
+   */
+  const cancelEdc = useCallback(async () => {
+    const step = steps[activeIndex];
+    if (!step?.payment?.id || busyRef.current) return;
+    busyRef.current = true;
+    updateStep(step.lineId, { status: "confirming", error: null });
+    try {
+      await cancelEdcPayment(step.payment);
+      if (!mountedRef.current) return;
+      createdRef.current.delete(step.lineId);
+      updateStep(step.lineId, {
+        status: "failed",
+        payment: null,
+        statusLabel: "Cancelled",
+        error: `Invoice ${step.payment.invoiceNo ?? ""} was cancelled. Nothing was charged.`,
+      });
+      setPhase("blocked");
+    } catch (err) {
+      if (!mountedRef.current) return;
+      updateStep(step.lineId, {
+        status: "awaiting",
+        error: errorMessageOf(err, "Failed to cancel the invoice"),
+      });
+    } finally {
+      busyRef.current = false;
+    }
+  }, [steps, activeIndex, updateStep]);
+
   /** Re-check the active payment on demand, without waiting for the next tick. */
   const refreshActivePayment = useCallback(async () => {
     const step = steps[activeIndex];
@@ -759,6 +792,7 @@ export function usePosCheckout(
     error,
     start,
     confirmEdc,
+    cancelEdc,
     refreshActivePayment,
     cancelWaiting,
     retryActiveStep,

@@ -61,7 +61,10 @@ export function usePosQuote(
     const quoteLine = async (item: CartItem): Promise<LineQuote | undefined> => {
       switch (item.kind) {
         case "membership":
-          return getPurchaseQuote({ memberId: customerId, membershipPlanId: item.plan.id }, options);
+          return getPurchaseQuote(
+            { memberId: customerId, membershipPlanId: item.plan.id },
+            options
+          ).then((quote) => ({ ...quote, discountReason: quote.notes }));
         case "pt":
           return getPurchaseQuote({ memberId: customerId, ptPackageId: item.pkg.id }, options);
         case "dropin": {

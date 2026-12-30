@@ -325,6 +325,7 @@ export function PosView() {
               )}
               <PosCustomerPanel
                 customer={customer}
+                branchId={branchId}
                 onSelect={(member) => {
                   setCustomer(member);
                   if (!member) setItems([]);

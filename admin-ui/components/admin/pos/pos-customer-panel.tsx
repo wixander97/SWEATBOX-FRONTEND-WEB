@@ -24,12 +24,16 @@ import {
   hasUnlimitedClasses,
 } from "@/components/admin/members/members.types";
 import { useLoad } from "@/components/admin/staff-leaves/leave-shared";
+import { getPosCustomerPricing } from "@/lib/api/pos-pricing";
 import { formatClassDate } from "@/lib/classes/schedule";
 import { ALL_CLUBS_LABEL, NEVER_EXPIRES_LABEL, isFounderType, weeklyLimitLabel } from "@/lib/membership-display";
 import { PosQuickRegisterModal } from "./pos-quick-register-modal";
+import { PosSpecialPricing } from "./pos-special-pricing";
 
 type Props = {
   customer: ApiMember | null;
+  /** Branch selling: prices and vouchers are per branch. */
+  branchId: string;
   onSelect: (member: ApiMember | null) => void;
   /** Locked while a checkout is in flight so the customer cannot change mid-payment. */
   locked?: boolean;
@@ -124,6 +128,7 @@ function creditsLabel(
  */
 export function PosCustomerPanel({
   customer,
+  branchId,
   onSelect,
   locked = false,
   refreshKey = 0,
@@ -212,6 +217,18 @@ export function PosCustomerPanel({
   const loaded = useLoad(loadContext, "Failed to load customer data").data;
   // The previous customer's context must never show under this one.
   const context = loaded && loaded.detail.id === customer?.id ? loaded : null;
+
+  const customerId = customer?.id;
+  const loadPricing = useCallback(async () => {
+    void refreshKey;
+    return customerId && branchId ? getPosCustomerPricing(customerId, branchId) : null;
+  }, [customerId, branchId, refreshKey]);
+  const pricing = useLoad(loadPricing, "Failed to load special prices");
+  // Nor may another customer's, or another branch's, prices.
+  const special =
+    pricing.data?.memberId === customerId && pricing.data?.branchId === branchId
+      ? pricing.data
+      : null;
   const ptPackages = context?.ptPackages ?? [];
   const bookings = useMemo(() => context?.bookings ?? [], [context]);
 
@@ -339,6 +356,13 @@ export function PosCustomerPanel({
             </button>
           </div>
 
+          <PosSpecialPricing
+            pricing={special}
+            loading={pricing.loading}
+            error={pricing.error}
+            onRetry={pricing.reload}
+          />
+
           <div className="mt-3 bg-sidebar rounded-lg border border-border px-3 py-2">
               <>
                 <ContextRow
@@ -362,12 +386,6 @@ export function PosCustomerPanel({
                 )}
                 {founder && (
                   <ContextRow label="Access" value={`${ALL_CLUBS_LABEL} · nothing to pay`} />
-                )}
-                {m?.isShareholderEligible && (
-                  <ContextRow
-                    label="Shareholder"
-                    value={founder ? "Yes" : "May buy the Shareholder Membership"}
-                  />
                 )}
                 <ContextRow label="Credits" value={credits.value} tone={credits.tone} />
                 {(m?.branchMemberships ?? []).map((b) => (

@@ -378,6 +378,11 @@ export function PosBookClassModal({
                           <span className="block text-[11px] text-muted">
                             {dropInOptionSubtitle(option)}
                           </span>
+                          {option.finalPrice != null && option.finalPrice < option.price && (
+                            <span className="block text-[11px] text-success">
+                              {option.discountReason || "First transaction discount"}
+                            </span>
+                          )}
                         </span>
                         <span className="text-sm font-bold text-accent-ink shrink-0">
                           {option.finalPrice != null && option.finalPrice < option.price && (

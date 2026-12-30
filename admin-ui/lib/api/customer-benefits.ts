@@ -90,6 +90,7 @@ export type PurchaseQuote = {
   /** 0 when the customer is not eligible for this purchase. */
   firstTransactionDiscount: number;
   finalPrice: number;
+  /** Why it is discounted. */
   notes?: string | null;
 };
 

@@ -32,6 +32,8 @@ export type DropInOption = {
   price: number;
   /** What the selected member pays, when the backend priced it for them. */
   finalPrice?: number;
+  /** Why it is cheaper than the list price. */
+  discountReason?: string | null;
   validityDays?: number;
   /** Branch part of the settings key, "" when it applies to every branch. */
   branchToken: string;

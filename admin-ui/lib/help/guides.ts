@@ -364,6 +364,7 @@ export const helpGuides: HelpGuide[] = [
           "Click Create Voucher and choose the shareholder.",
           "Enter the discount and, if needed, a minimum transaction, branch and last day.",
           "Click Create and pass the code on to the member.",
+          "At the POS, select the member, add the Shareholder Membership and pick the voucher on the payment screen.",
           "Follow it in the list: Issued, Reserved by an invoice, Used, Expired or Cancelled.",
         ],
         keywords: ["voucher", "discount", "code", "shareholder voucher"],
@@ -643,7 +644,7 @@ export const helpGuides: HelpGuide[] = [
       },
       {
         title: "Select the customer",
-        body: "Search by phone, email, name or member code. The customer panel then shows their membership, credits, drop-in visits and upcoming classes.",
+        body: "Search by phone, email, name or member code. The customer panel then shows whether they are a shareholder, staff member or coach, their special prices and vouchers, their membership, credits and upcoming classes.",
         target: 'input[placeholder="Search by phone, email, name, or member code"]',
       },
       {
@@ -681,7 +682,7 @@ export const helpGuides: HelpGuide[] = [
       },
       {
         title: "Complete the payment",
-        body: "For EDC, enter the reference number from the terminal slip — never card numbers, CVV or PIN. For QRIS, the POS waits for the backend to confirm the payment.",
+        body: "For EDC, enter the reference number from the terminal slip — never card numbers, CVV or PIN. If the card is declined, cancel the invoice there so its voucher can be used again. For QRIS, the POS waits for the backend to confirm the payment.",
       },
       {
         title: "Print or email the receipt",

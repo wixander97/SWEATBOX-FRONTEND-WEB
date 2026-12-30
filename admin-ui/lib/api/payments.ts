@@ -186,6 +186,27 @@ export function createDropInPayment(
 }
 
 /**
+ * Close an unpaid EDC invoice whose card was declined. Nothing was charged, so
+ * the backend gives its voucher or staff price back at once.
+ */
+export function cancelEdcPayment(payment: Payment, options?: RequestOptions): Promise<Payment> {
+  const body: UpdatePaymentRequest = {
+    ...(payment.membershipPlanId ? { membershipPlanId: payment.membershipPlanId } : {}),
+    amount: payment.amount ?? 0,
+    discount: payment.discount ?? 0,
+    tax: payment.tax ?? 0,
+    paymentMethod: PaymentMethod.CreditCard,
+    paymentProvider: PaymentProvider.Manual,
+    paymentStatus: PaymentStatus.Failed,
+    notes: payment.notes ?? null,
+  };
+  return apiPut<Payment>(`/api/v1/payments/${encodeURIComponent(payment.id)}`, body, {
+    errorMessage: "Failed to cancel the invoice",
+    ...options,
+  });
+}
+
+/**
  * Record a card payment taken on the physical EDC terminal.
  *
  * The terminal performs the card transaction; the POS stores only the reference

@@ -210,6 +210,7 @@ export function PosCheckoutModal({
                 <PosVoucherField
                   memberId={customer.id}
                   membershipPlanId={shareholderLine.plan.id}
+                  branchId={shareholderLine.plan.branchId || branchId}
                   code={voucherCode}
                   onCodeChange={setVoucherCode}
                   applied={voucher}
@@ -341,6 +342,14 @@ export function PosCheckoutModal({
                               className="w-full bg-sweat text-black py-2.5 rounded-lg text-sm font-bold hover:brightness-95 transition disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               Confirm Payment
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => void checkout.cancelEdc()}
+                              disabled={checkout.isBusy()}
+                              className="w-full bg-sidebar border border-border text-fg-soft py-2 rounded-lg text-xs disabled:opacity-50"
+                            >
+                              Card declined · cancel this invoice
                             </button>
                           </>
                         ) : (

@@ -14,6 +14,8 @@ export type LineQuote = {
   memberDiscount: number;
   firstTransactionDiscount: number;
   finalPrice: number;
+  /** What `memberDiscount` is, in the backend's words. */
+  discountReason?: string | null;
 };
 
 /**
@@ -34,6 +36,7 @@ export function memberDropInOptions(
       visits: p.isUnlimited ? 0 : (p.visits ?? 1),
       price: p.price,
       finalPrice: p.finalPrice,
+      discountReason: p.discountReason,
       validityDays: p.validityDays,
       branchToken: "",
     }))
@@ -48,6 +51,8 @@ export type CartSummaryLine = {
   firstTransactionDiscount: number;
   /** Shareholder voucher applied at checkout. */
   voucherDiscount?: number;
+  /** What `memberDiscount` is; absent when there is none. */
+  discountReason?: string;
   total: number;
   quoted: boolean;
 };
@@ -73,6 +78,7 @@ export function dropInLineQuote(product: DropInProduct): LineQuote {
     memberDiscount: Math.max(0, (product.discount ?? 0) - firstTransactionDiscount),
     firstTransactionDiscount,
     finalPrice: product.finalPrice,
+    ...(product.discountReason ? { discountReason: product.discountReason } : {}),
   };
 }
 
@@ -125,6 +131,9 @@ export function summarizeCart(
       subtotal: quote.price,
       memberDiscount: Math.max(0, quote.memberDiscount),
       firstTransactionDiscount,
+      ...(quote.memberDiscount > 0 && quote.discountReason
+        ? { discountReason: quote.discountReason }
+        : {}),
       total,
       quoted: true,
     };
@@ -212,6 +221,7 @@ export function applyPayments(
         memberDiscount: Math.max(0, discount - firstTransactionDiscount - voucherDiscount),
         firstTransactionDiscount,
         voucherDiscount,
+        ...(line.discountReason ? { discountReason: line.discountReason } : {}),
         total: payment.finalAmount,
         quoted: true,
       };
@@ -229,20 +239,29 @@ export type PriceSummaryRow = {
   detail?: boolean;
 };
 
+/** The backend's reason when every discounted line has the same one. */
+function memberDiscountLabel(summary: CartSummary): string {
+  const reasons = new Set(
+    summary.lines.filter((l) => l.memberDiscount > 0).map((l) => l.discountReason ?? "")
+  );
+  const [only] = reasons;
+  return reasons.size === 1 && only ? only : "Special price";
+}
+
 /**
- * Subtotal / Discount / Total, with the discount broken down when there is
+ * Original price / Discount / Amount to pay, with the discount broken down when there is
  * one. The Discount row is always present, so a customer who is not eligible
  * plainly sees Rp 0 rather than a missing line.
  */
 export function priceSummaryRows(summary: CartSummary): PriceSummaryRow[] {
   const rows: PriceSummaryRow[] = [
-    { key: "subtotal", label: "Subtotal", amount: summary.subtotal },
+    { key: "subtotal", label: "Original price", amount: summary.subtotal },
     { key: "discount", label: "Discount", amount: summary.discount, negative: summary.discount > 0 },
   ];
   if (summary.memberDiscount > 0) {
     rows.push({
       key: "member-discount",
-      label: "Member discount",
+      label: memberDiscountLabel(summary),
       amount: summary.memberDiscount,
       negative: true,
       detail: true,
@@ -260,12 +279,12 @@ export function priceSummaryRows(summary: CartSummary): PriceSummaryRow[] {
   if (summary.voucherDiscount > 0) {
     rows.push({
       key: "voucher",
-      label: "Voucher",
+      label: "Shareholder voucher",
       amount: summary.voucherDiscount,
       negative: true,
       detail: true,
     });
   }
-  rows.push({ key: "total", label: "Total", amount: summary.total });
+  rows.push({ key: "total", label: "Amount to pay", amount: summary.total });
   return rows;
 }
