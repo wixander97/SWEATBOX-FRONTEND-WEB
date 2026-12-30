@@ -34,6 +34,7 @@ const mainNav: NavItem[] = [
   { href: adminPaths.scan, label: "Barcode Scanner", icon: "fa-qrcode", id: "scan" },
   { href: adminPaths.scanCamera, label: "Webcam Scanner", icon: "fa-camera", id: "scan-camera" },
   { href: adminPaths.dropIn, label: "Drop In", icon: "fa-door-open", id: "drop-in" },
+  { href: adminPaths.staffPrivileges, label: "Staff & Coach Pricing", icon: "fa-user-tag", id: "staff-privileges" },
   { href: adminPaths.loyalty, label: "Loyalty & Benefits", icon: "fa-gift", id: "loyalty" },
   { href: adminPaths.promoBanners, label: "Promo Banners", icon: "fa-bullhorn", id: "promo-banners" },
 ];
@@ -104,6 +105,7 @@ export function AdminSidebar({
   // POS is a staff tool; Members must never see it.
   const filteredMainNav = mainNav.filter((item) => {
     if (item.id === "pos") return currentRole !== "member";
+    if (item.id === "staff-privileges") return can("staffPrivilege.manage");
     if (item.id === "loyalty") return can("loyalty.read");
     if (item.id === "staff-leaves") return can("leave.apply");
     if (item.id === "my-attendance") return can("attendance.self");

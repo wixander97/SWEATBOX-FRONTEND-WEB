@@ -370,6 +370,45 @@ export const helpGuides: HelpGuide[] = [
     ],
   },
 
+  // -------------------------------------------------------- Staff & coach pricing
+  {
+    id: "staff-privileges",
+    module: "Staff & Coach Pricing",
+    title: "Staff & Coach Pricing Guide",
+    path: adminPaths.staffPrivileges,
+    icon: "fa-user-tag",
+    summary:
+      "Give individual staff and coaches a special drop-in price or free bookings, and follow how they are used. Super Admin and Admin only.",
+    steps: [
+      {
+        title: "Choose a section",
+        body: "Staff and Coaches list who has a special price. Redemption History lists every drop-in bought with one.",
+        target: t("staff-privileges-tabs"),
+      },
+      {
+        title: "Create a privilege",
+        body: "Choose the person and the customer account they book with, then set the price, branch, usage limit and last day.",
+        target: t("staff-privilege-create"),
+      },
+    ],
+    articles: [
+      {
+        slug: "give-a-staff-or-coach-price",
+        title: "Give a staff member or coach a special price",
+        summary: "Set a fixed price, a percentage discount or free drop-ins for one person.",
+        steps: [
+          "Ask them to register in the customer app with an email other than their staff or coach login.",
+          "Open Staff & Coach Pricing and choose Staff or Coaches.",
+          "Click Create, choose the person, then search for their customer account.",
+          "Choose the pricing and, if needed, a branch, usage limit and last day.",
+          "They sign in to the customer app with the customer account, open a class and see the special price.",
+          "Use Deactivate to pause it, or Revoke to end it for good.",
+        ],
+        keywords: ["staff price", "coach price", "employee discount", "free booking", "privilege"],
+      },
+    ],
+  },
+
   // -------------------------------------------------------------- Class schedule
   {
     id: "class-schedule",

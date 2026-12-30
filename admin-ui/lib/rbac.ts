@@ -55,6 +55,8 @@ export type Permission =
   | "membershipPlan.delete"
   /** SpecialMembershipsController: founders, shareholders and their vouchers. */
   | "specialMembership.manage"
+  /** StaffPrivilegesController: staff and coach drop-in prices (Management). */
+  | "staffPrivilege.manage"
   /** AgreementsController: POST/PUT on documents. */
   | "agreement.write"
   /** AgreementsController: reading a member's signed copies. */
@@ -124,6 +126,7 @@ const ALLOWED: Record<Permission, Role[]> = {
   "membershipPlan.write": ["SuperAdmin"],
   "membershipPlan.delete": ["SuperAdmin"],
   "specialMembership.manage": ["SuperAdmin"],
+  "staffPrivilege.manage": ["SuperAdmin", "Admin"],
   "agreement.write": ["SuperAdmin"],
   "agreement.readMember": ["SuperAdmin", "Admin", "Staff"],
   "member.register": ["SuperAdmin", "Admin", "Staff"],
@@ -181,6 +184,15 @@ export function isSpecialMembershipsPath(pathname: string): boolean {
   return (
     pathname === SPECIAL_MEMBERSHIPS_PATH ||
     pathname.startsWith(`${SPECIAL_MEMBERSHIPS_PATH}/`)
+  );
+}
+
+/** Staff and coach drop-in prices, guarded by `staffPrivilege.manage`. */
+export const STAFF_PRIVILEGES_PATH = "/admin/staff-privileges";
+
+export function isStaffPrivilegesPath(pathname: string): boolean {
+  return (
+    pathname === STAFF_PRIVILEGES_PATH || pathname.startsWith(`${STAFF_PRIVILEGES_PATH}/`)
   );
 }
 
